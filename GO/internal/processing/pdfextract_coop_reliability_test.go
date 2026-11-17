@@ -1,6 +1,7 @@
 package processing
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ledongthuc/pdf"
@@ -465,5 +466,37 @@ func TestRotatedPageGapThreshold_SeparatesOneStepFromTwoStepGaps(t *testing.T) {
 	}
 	if got >= 2*step {
 		t.Errorf("threshold = %v, want below two character steps (%v) so a real space still gets one", got, 2*step)
+	}
+}
+
+// TestExtractPageText_TJTerminatorDecodedAsDigit_IsDropped is real PO
+// 105040155-00 (Rạch Giá), a JDA report printed to PDF through
+// Ghostscript. ledongthuc/pdf's Content() appends a synthetic "\n" run
+// after every TJ and decodes it through the current font; this page's
+// Consolas subset maps code 0x0A to the digit '7', so a stray '7' landed
+// at every 51-column block boundary ("Currency- V7ND Viet Nam Dong").
+// With "VND" broken the header was never cut away and the PO number
+// "105040155-00" was read as SKU 5040155-0.
+func TestExtractPageText_TJTerminatorDecodedAsDigit_IsDropped(t *testing.T) {
+	pages, _, err := extractPageTexts("testdata/sample_coop_ghostscript_consolas.pdf")
+	if err != nil {
+		t.Fatalf("extractPageTexts: %v", err)
+	}
+	text := pages[0]
+	for _, want := range []string{"Currency- VND Viet Nam Dong", "P/O Number:   105040155-00", "1,563,656.00\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text does not contain %q:\n%s", want, text)
+		}
+	}
+	products, err := coop.ExtractProducts(text)
+	if err != nil {
+		t.Fatalf("ExtractProducts: %v", err)
+	}
+	var got []string
+	for _, p := range products {
+		got = append(got, p.Barcode)
+	}
+	if strings.Join(got, ",") != "3591312-3,3596736-6" {
+		t.Errorf("barcodes = %v, want [3591312-3 3596736-6]", got)
 	}
 }

@@ -272,7 +272,7 @@ func extractPageTextRaw(page pdf.Page) (string, error) {
 		// absolute terms). Fall through to the same reconstruction attempt
 		// and safety net used below.
 	}
-	runs := page.Content().Text
+	runs := contentRuns(page)
 	if correctedRunTables != nil {
 		runs = redecodeRuns(runs, correctedRunTables)
 	}
@@ -605,7 +605,7 @@ func rotatedPageGapThreshold(rows [][]indexedText) float64 {
 // negative/zero gap between two runs already means they're touching,
 // e.g. mid-word kerning splits).
 func reconstructLinesFromContent(page pdf.Page) (string, bool) {
-	return reconstructLinesFromRuns(page, page.Content().Text)
+	return reconstructLinesFromRuns(page, contentRuns(page))
 }
 
 // reconstructLinesFromRuns is reconstructLinesFromContent over runs the
@@ -703,9 +703,13 @@ const gapThreshold = 2.0
 // primary and rotation-mirrored candidates so both go through identical
 // gap/skip logic.
 func buildTextFromRows(rows [][]pdf.Text) string {
-	var b strings.Builder
 	for _, items := range rows {
 		sort.SliceStable(items, func(i, j int) bool { return items[i].X < items[j].X })
+	}
+	pitch := medianGlyphPitch(rows)
+	var b strings.Builder
+	for _, items := range rows {
+		items = dropOverdrawnSpaces(items, pitch)
 		lastX, lastW := -1.0, 0.0
 		for _, it := range items {
 			// Some real archived PDFs from this same generator family embed
@@ -722,7 +726,12 @@ func buildTextFromRows(rows [][]pdf.Text) string {
 			if it.S == "\n" {
 				continue
 			}
-			if lastX >= 0 && it.X-(lastX+lastW) > gapThreshold {
+			// A glyph that starts no more than one ordinary character
+			// step after the previous one is the next character of the
+			// same word, whatever the gap after the previous glyph's own
+			// width says (see monospaceStepSlack).
+			if lastX >= 0 && it.X-(lastX+lastW) > gapThreshold &&
+				(pitch <= 0 || it.X-lastX > pitch*monospaceStepSlack) {
 				b.WriteString(" ")
 			}
 			b.WriteString(it.S)
@@ -731,6 +740,89 @@ func buildTextFromRows(rows [][]pdf.Text) string {
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+// monospaceStepSlack: how many ordinary character steps (see
+// medianGlyphPitch) a glyph may start after the previous one and still
+// count as the next character of the same word.
+//
+// Needed for terminal screens printed to PDF (confirmed: Coop PO
+// 105384592-00, "Session B - [24 x 80]" printed by pdfFactory Pro). The
+// screen is a fixed character grid, but the PDF draws it in proportional
+// Arial and fakes the grid with per-character spacing (Tc), so every glyph
+// STARTS exactly one pitch (3.79pt) after the previous one while a narrow
+// glyph like "i" or "1" ENDS 2pt or more before the next starts. The
+// width-based gap alone therefore put a space after every narrow letter
+// ("V endor:   22856", "Bi l l  To"), which broke Coop's own Vendor
+// marker and with it the whole order. Real spaces on such a page are
+// literal " " glyphs, so dropping width-based gaps up to 1.5 steps loses
+// none of them; and on a proportional page a real word gap without a
+// space glyph is several steps wide, far past this limit.
+const monospaceStepSlack = 1.5
+
+// overdrawnSlack: fraction of one character step within which a space
+// glyph and a visible glyph count as drawn on the same spot.
+const overdrawnSlack = 0.3
+
+// dropOverdrawnSpaces removes space glyphs drawn on the same spot as a
+// visible glyph of the same row (items sorted by X).
+//
+// The same terminal-screen PDFs monospaceStepSlack describes draw a
+// blank cell and then the first letter of the next field on top of it,
+// the letter starting 0.05pt EARLIER than the space. Sorted by X, the
+// letter then comes first and the space after it — "V endor:", "D ate:",
+// "E ntry Date" — splitting the very labels the parsers look for. The
+// letter is what is visible there, so the space is dropped. pitch 0 (no
+// step could be measured) leaves the row untouched.
+func dropOverdrawnSpaces(items []pdf.Text, pitch float64) []pdf.Text {
+	if pitch <= 0 {
+		return items
+	}
+	slack := pitch * overdrawnSlack
+	overdrawn := func(i int) bool {
+		if items[i].S != " " {
+			return false
+		}
+		for _, j := range []int{i - 1, i + 1} {
+			if j >= 0 && j < len(items) && strings.TrimSpace(items[j].S) != "" && math.Abs(items[j].X-items[i].X) <= slack {
+				return true
+			}
+		}
+		return false
+	}
+	out := items[:0:0]
+	for i := range items {
+		if !overdrawn(i) {
+			out = append(out, items[i])
+		}
+	}
+	return out
+}
+
+// medianGlyphPitch is the median start-to-start distance between
+// horizontally adjacent glyphs within rows (already sorted by X) — one
+// ordinary character step. 0 when there are no such pairs.
+func medianGlyphPitch(rows [][]pdf.Text) float64 {
+	var steps []float64
+	for _, items := range rows {
+		lastX := math.NaN()
+		for _, it := range items {
+			if it.S == "\n" {
+				continue
+			}
+			if !math.IsNaN(lastX) {
+				if d := it.X - lastX; d > 0 {
+					steps = append(steps, d)
+				}
+			}
+			lastX = it.X
+		}
+	}
+	if len(steps) == 0 {
+		return 0
+	}
+	sort.Float64s(steps)
+	return steps[len(steps)/2]
 }
 
 // medianAdjacentStep estimates one normal glyph step on a page: the
