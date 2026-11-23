@@ -67,6 +67,12 @@ var Branches = []Branch{
 	{"bhx/MB", "Bách Hóa Xanh · Miền Bắc", "TP_HN_12"},
 	{"bhx/khac", "Bách Hóa Xanh · Còn lại", "LA_KHO2026"},
 
+	// MR.DIY ghi qua write_to_dondathang_kingfood bên Python nên giữ đúng
+	// hai nhánh của hàm đó: mã KH bắt đầu bằng "MB" thì kho Hà Nội, còn
+	// lại LA_KHO2026.
+	{"mrdiy/MB", "MR.DIY · Miền Bắc", "TP_HN_12"},
+	{"mrdiy/khac", "MR.DIY · Còn lại", "LA_KHO2026"},
+
 	{"jit/MB", "JIT-CHOICE · Miền Bắc", "TP_HN_12"},
 	{"jit/khac", "JIT-CHOICE · Còn lại", "LA_KHOTMDT"},
 

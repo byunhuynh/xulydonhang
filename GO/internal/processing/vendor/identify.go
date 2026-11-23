@@ -60,9 +60,16 @@ var (
 	// JMart after Tiktok/KOC (both unported) and after FujiMart — see
 	// Identify's own doc comment for the full chain.
 	jmartPattern = regexp.MustCompile(`Đơn vị : HỆ THỐNG SIÊU THỊ JMART`)
+	// MR.DIY's identify pattern (xulydonhang.py:149-150): the issuer's
+	// tax code ("Company ID: 0317734828", CÔNG TY TNHH CÚC TÂY TRADING),
+	// checked after JMart and before BHX as in Python. Confirmed on four
+	// real orders (PO 0000021183, 0000023458, its _v2, 0000025795). They
+	// also carry our own tax code 1102018142 without Lotte's 010544
+	// suffix, so Lotte's pattern does not steal them.
+	mrdiyPattern = regexp.MustCompile(`0317734828`)
 	// Bách Hóa Xanh's identify pattern (xulydonhang.py:152-153): the
 	// retailer's own company name, printed in the "VP:" block of every
-	// order. Python checks it after JMart and MR.DIY (unported), and
+	// order. Python checks it after JMart and MR.DIY, and
 	// before BC Mart/Farmer (unported) — so it sits right after JMart
 	// here. Confirmed on the real sample
 	// (BHX_HCM_Q12 - 31 Vuon Lai-07300PO2611606019...pdf), whose text
@@ -93,11 +100,11 @@ var (
 
 // Identify tries to recognize which retail vendor produced this
 // page/PO text, mirroring xulydonhang.py's identify_vendor. Coop, BigC,
-// Lotte, Satra, Emart, Kingfood, Winmart, FujiMart, JMart and BHX are implemented in
+// Lotte, Satra, Emart, Kingfood, Winmart, FujiMart, JMart, MR.DIY and BHX are implemented in
 // that order (order is load-bearing and mirrors Python's real
 // identify_vendor precedence). Python's real order still has CN-HCM between
 // Kingfood and Winmart, SHOPEE-CHOICE between Winmart and FujiMart, and Tiktok/KOC
-// between FujiMart and JMart, and MR.DIY between JMart and BHX, that aren't ported yet — a future implementer adding one of those must
+// between FujiMart and JMart, that aren't ported yet — a future implementer adding one of those must
 // insert it at the correct relative position, not simply append. Identify
 // returns "" for anything that isn't one of the implemented vendors
 // (Maxidi and Osifood, which have no Python original, come last).
@@ -129,6 +136,9 @@ func Identify(text string) string {
 	}
 	if jmartPattern.MatchString(cleaned) {
 		return "JMart"
+	}
+	if mrdiyPattern.MatchString(cleaned) {
+		return "MR.DIY"
 	}
 	if bhxPattern.MatchString(cleaned) {
 		return "BHX"

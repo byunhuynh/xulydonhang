@@ -358,3 +358,23 @@ func TestIdentify_RecognizesBhxByCompanyName(t *testing.T) {
 		})
 	}
 }
+
+func TestIdentify_RecognizesMrdiyByIssuerTaxCode(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		want string
+	}{
+		// Real order: also carries our own tax code 1102018142 without
+		// Lotte's 010544 suffix, which must not make it Lotte.
+		{"real order", "Company ID:\n\nCONTACT :\n0317734828\nCÔNG TY TNHH CÚC TÂY TRADING\nVAT/GST No.\n1102018142\n3201417", "MR.DIY"},
+		{"company name only", "CÔNG TY TNHH CÚC TÂY TRADING", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := Identify(c.text); got != c.want {
+				t.Fatalf("Identify(%q) = %q, want %q", c.text, got, c.want)
+			}
+		})
+	}
+}
