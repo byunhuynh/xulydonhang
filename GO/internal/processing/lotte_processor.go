@@ -61,9 +61,20 @@ func (p *RealProcessor) processLotteSegment(filePath string, realPageNum int, te
 	storeName := lotte.ExtractStoreName(text, info.PONumber)
 	shipTo := "Lotte " + storeName
 
-	products := lotte.ExtractProducts(text)
-	if len(products) == 0 {
+	extracted := lotte.ExtractProducts(text)
+	if len(extracted) == 0 {
 		return OrderRow{}, fmt.Errorf("không trích xuất được sản phẩm nào")
+	}
+	// Lines we confirmed as 0 delivered (Sply qty = 0, Sply amt = 0 —
+	// out of stock) are dropped from the order entirely: no row, no SKU.
+	products := make([]lotte.Product, 0, len(extracted))
+	for _, prod := range extracted {
+		if !prod.Unsupplied() {
+			products = append(products, prod)
+		}
+	}
+	if len(products) == 0 {
+		return OrderRow{}, fmt.Errorf("tất cả mã hàng trong đơn đều xác nhận giao 0 (Sply qty = 0)")
 	}
 
 	// get_makhachhang_lotte(store_code[1:]) — the leading digit of the

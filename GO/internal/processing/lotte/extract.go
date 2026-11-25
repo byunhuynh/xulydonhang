@@ -116,21 +116,32 @@ func ExtractStoreName(text, poNumber string) string {
 // table. Field names mirror tachsanpham_lotte's dict keys ("Qty-Box" ->
 // QtyBox is the unit count per box; "Box Quantity" -> BoxQty is the
 // number of boxes — write_to_dondathang_lotte computes total ordered
-// quantity as QtyBox * BoxQty). "Product Code" and "Loose Quantity" are
-// captured by Python's regex but never read anywhere in
-// write_to_dondathang_lotte — omitted here (YAGNI).
+// quantity as QtyBox * BoxQty). SplyQty is the "Sply qty" column (the
+// box count Lotte confirms will actually be supplied); Python captured
+// it as "Loose Quantity" but never read it. A line with SplyQty == 0 and
+// TotalPrice == 0 is one we confirmed we can't deliver (out of stock) —
+// see Product.Unsupplied. "Product Code" is still omitted (unused).
 type Product struct {
 	Barcode    string
 	QtyBox     int
 	BoxQty     int
+	SplyQty    int
 	TotalPrice float64
+}
+
+// Unsupplied reports whether this line was confirmed as not delivered:
+// Sply qty is 0 and Sply amt is 0. Such lines are dropped from the order
+// entirely (no row, no SKU) — e.g. 8936156732651 in
+// 260801-01002-00092.pdf: ord 1 box, sply 0, amt 0.
+func (p Product) Unsupplied() bool {
+	return p.SplyQty == 0 && p.TotalPrice == 0
 }
 
 // productLinePattern mirrors tachsanpham_lotte's regex exactly
 // (xulydonhang.py:6076): group 1 = product code (unused), group 2 =
 // barcode, group 3 = unit count ("Qty-Box"), group 4 = box quantity
-// ("Box Quantity"), group 5 = loose quantity (unused), group 6 = total
-// price.
+// ("Box Quantity" / Ord qty), group 5 = Sply qty, group 6 = total
+// price (Sply amt).
 var productLinePattern = regexp.MustCompile(`(\d{1,2}-\d{6}-\d{3})\s+(\d{12,13})[\s\S]*?(\d+)\s+BOX\s+(\d+)\s+(\d+)\s+[\d,]+\s+([\d,]+)`)
 
 // ExtractProducts mirrors tachsanpham_lotte (xulydonhang.py:6074-6091):
@@ -150,11 +161,13 @@ func ExtractProducts(text string) []Product {
 	for _, m := range matches {
 		qtyBox, _ := strconv.Atoi(m[3])
 		boxQty, _ := strconv.Atoi(m[4])
+		splyQty, _ := strconv.Atoi(m[5])
 		totalPrice, _ := strconv.ParseFloat(strings.ReplaceAll(m[6], ",", ""), 64)
 		products = append(products, Product{
 			Barcode:    m[2],
 			QtyBox:     qtyBox,
 			BoxQty:     boxQty,
+			SplyQty:    splyQty,
 			TotalPrice: totalPrice,
 		})
 	}

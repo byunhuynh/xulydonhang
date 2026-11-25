@@ -85,8 +85,8 @@ func TestExtractProducts_ParsesRealSampleProductBlock(t *testing.T) {
 
 	got := ExtractProducts(text)
 	want := []Product{
-		{Barcode: "8936156730244", QtyBox: 8, BoxQty: 3, TotalPrice: 1567104},
-		{Barcode: "8936156730329", QtyBox: 8, BoxQty: 3, TotalPrice: 1567104},
+		{Barcode: "8936156730244", QtyBox: 8, BoxQty: 3, SplyQty: 3, TotalPrice: 1567104},
+		{Barcode: "8936156730329", QtyBox: 8, BoxQty: 3, SplyQty: 3, TotalPrice: 1567104},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("ExtractProducts returned %d products, want %d: %+v", len(got), len(want), got)
@@ -101,5 +101,23 @@ func TestExtractProducts_ParsesRealSampleProductBlock(t *testing.T) {
 func TestExtractProducts_NoMarkersReturnsEmpty(t *testing.T) {
 	if got := ExtractProducts("no markers here"); len(got) != 0 {
 		t.Fatalf("ExtractProducts = %+v, want empty", got)
+	}
+}
+
+func TestExtractProducts_ZeroSupplyLineIsUnsupplied(t *testing.T) {
+	// Real shape from đơn hàng/08-2026/260801-01002-00092.pdf: we
+	// confirmed 0 delivered for 8936156732651 (Ord qty 1, Sply qty 0,
+	// Sply amt 0) — the line must be flagged so the processor drops it.
+	text := "Sply qty\n01002\n1-197039-000 8936156730244\n20-DETERGENT\nX\n8\nBOX\n3\n3\n65,296\n1,567,104\n1\n" +
+		"1-200001-000 8936156732651\n20-DETERGENT\nY\n12\nBOX\n1\n0\n57,608\n0\n2\nTot\nTot add tax"
+	got := ExtractProducts(text)
+	if len(got) != 2 {
+		t.Fatalf("ExtractProducts returned %d products, want 2: %+v", len(got), got)
+	}
+	if got[0].Unsupplied() {
+		t.Fatalf("line 0 (Sply qty 3) flagged Unsupplied: %+v", got[0])
+	}
+	if !got[1].Unsupplied() || got[1].SplyQty != 0 || got[1].BoxQty != 1 {
+		t.Fatalf("line 1 = %+v, want Unsupplied with BoxQty 1, SplyQty 0", got[1])
 	}
 }
