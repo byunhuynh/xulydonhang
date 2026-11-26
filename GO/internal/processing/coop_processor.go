@@ -12,6 +12,7 @@ import (
 	"order-processor/internal/driveupload"
 	"order-processor/internal/processing/coop"
 	"order-processor/internal/processing/excelwriter"
+	"order-processor/internal/processing/kingkong"
 	"order-processor/internal/processing/manualentry"
 	"order-processor/internal/processing/osifood"
 	"order-processor/internal/processing/pricing"
@@ -96,6 +97,22 @@ func (p *RealProcessor) process(ctx context.Context, filePath string, emit func(
 				FileName:   filepath.Base(filePath),
 				System:     osifoodSystem,
 				Status:     fmt.Sprintf("%s - %v", StatusFailed, osifoodErr),
+				StatusKind: StatusKindFailed,
+			})
+			return []OrderRow{row}, nil
+		}
+		return rows, nil
+	}
+
+	// Đơn KingKong Mart (.xlsx xuất từ hệ thống mua hàng của họ, mỗi file
+	// một đơn) - cũng phải bắt TRƯỚC extractPageTexts.
+	if kingkong.IsWorkbook(filePath) {
+		rows, kingkongErr := p.processKingkongWorkbook(filePath, emit)
+		if kingkongErr != nil {
+			row := emitIdentifiedOrderRow(emit, filePath, "file", OrderRow{
+				FileName:   filepath.Base(filePath),
+				System:     kingkongSystem,
+				Status:     fmt.Sprintf("%s - %v", StatusFailed, kingkongErr),
 				StatusKind: StatusKindFailed,
 			})
 			return []OrderRow{row}, nil

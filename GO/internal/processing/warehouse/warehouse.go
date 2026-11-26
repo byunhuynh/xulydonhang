@@ -62,6 +62,9 @@ var Branches = []Branch{
 	// Osifood cũng chỉ có một nhánh: mọi cửa hàng đều ở miền Nam.
 	{"osifood", "Osifood", "LA_KHO2026"},
 
+	// KingKong Mart chỉ có một nhánh: chuỗi ở Phú Quốc.
+	{"kingkong", "KingKong Mart", "LA_KHO2026"},
+
 	// BHX giữ đúng hai nhánh của write_to_dondathang_bhx: mã KH bắt đầu
 	// bằng "MB" thì kho Hà Nội, còn lại LA_KHO2026.
 	{"bhx/MB", "Bách Hóa Xanh · Miền Bắc", "TP_HN_12"},

@@ -216,7 +216,11 @@ func NewApp() (*App, error) {
 	// Mã kho từng nhánh vendor được gieo xuống đĩa vì đúng lý do trên:
 	// nếu mã mặc định chỉ sống trong code, một lần sửa hằng số ở bản sau
 	// sẽ lặng lẽ đổi kho của những nhánh người dùng chưa từng chạm.
-	if misapush.ApplySeed(settings.MisaRouting) || warehouse.ApplySeed(settings.Warehouse) {
+	// Gọi CẢ HAI trước khi gộp: viết thẳng "a || b" thì lần chạy nào bảng
+	// định tuyến có khoá mới, mã kho của nhánh mới sẽ không được gieo.
+	routingSeeded := misapush.ApplySeed(settings.MisaRouting)
+	warehouseSeeded := warehouse.ApplySeed(settings.Warehouse)
+	if routingSeeded || warehouseSeeded {
 		_ = appSettingsStore.Save(settings)
 	}
 
