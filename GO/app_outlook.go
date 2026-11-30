@@ -49,9 +49,11 @@ type intakeState struct {
 	lastError     string
 	published     IntakeStatus
 	hasPublished  bool
-	lastSkipped   string // tập LastSkipped của lần trước (đã sắp xếp, nối \n) để không log lặp
-	ledgerOpenErr string // sổ không mở được thì tự động tắt, giữ lỗi để báo mãi
-	inFlightID    string // lô đang chạy; FinishIntakeBatch chỉ nhận đúng lô này
+	lastSkipped   string          // tập LastSkipped của lần trước (đã sắp xếp, nối \n) để không log lặp
+	ledgerOpenErr string          // sổ không mở được thì tự động tắt, giữ lỗi để báo mãi
+	inFlightID    string          // lô đang chạy; FinishIntakeBatch chỉ nhận đúng lô này
+	lastErrors    map[string]bool // res.Errors của lần quét trước, để mail hỏng mãi không log lặp
+	recoveryNote  string          // tóm tắt khôi phục chép vào chờ xử lý, hiện khi không có lỗi khác
 }
 
 func intakeEnabled(cfg map[string]string) bool {
@@ -108,6 +110,12 @@ func (a *App) OutlookIntakeStatus() IntakeStatus {
 		LastError:       a.intake.lastError,
 		InFlight:        a.intakeInFlight.Load(),
 	}
+	// Log khôi phục phát lúc khởi động, trước khi frontend kịp nghe — giữ
+	// tóm tắt trong trạng thái (frontend đọc lúc mount) để người dùng biết
+	// có file cần kiểm tay. Lỗi thật thì ưu tiên hiện lỗi.
+	if st.LastError == "" {
+		st.LastError = a.intake.recoveryNote
+	}
 	if err != nil {
 		st.LastError = "đọc cài đặt lỗi: " + err.Error()
 	}
@@ -159,8 +167,11 @@ func (a *App) CheckOutlookNow() {
 
 // SetIntakeReady do frontend báo: chỉ chạy tự động khi bảng không giữ lô tay,
 // không mở popup, không bận gì khác.
+// Vừa chuyển từ bận sang rảnh thì quét ngay, khỏi đợi trọn một chu kỳ.
 func (a *App) SetIntakeReady(ready bool) {
-	a.intakeReady.Store(ready)
+	if was := a.intakeReady.Swap(ready); ready && !was {
+		a.CheckOutlookNow()
+	}
 }
 
 // ListPendingFiles liệt kê file trong "chờ xử lý" (tự tạo thư mục) để nút
@@ -220,11 +231,19 @@ func (a *App) FinishIntakeBatch(batchID string, items []outlookintake.PendingIte
 // recoverStuckIntake chạy lúc khởi động: lô chưa done nghĩa là app tắt giữa
 // chừng, không biết đã gửi Zalo/MISA tới đâu, nên chép mọi file vào chờ xử lý
 // cho người kiểm tay thay vì chạy lại (có thể gửi trùng).
-func (a *App) recoverStuckIntake() {
+func (a *App) recoverStuckIntake() { a.recoverStuckIntakeExcept("") }
+
+// recoverStuckIntakeExcept bỏ qua lô skipID: sau một tick panic, lô đang
+// chạy ở frontend vẫn sống và sẽ tự đóng bằng FinishIntakeBatch.
+func (a *App) recoverStuckIntakeExcept(skipID string) {
 	if a.intakeLedger == nil {
 		return
 	}
+	copied, batches := 0, 0
 	for _, b := range a.intakeLedger.Stuck() {
+		if skipID != "" && b.ID == skipID {
+			continue
+		}
 		items := make([]outlookintake.PendingItem, 0, len(b.Files))
 		for _, f := range b.Files {
 			// Sập giữa lần quét thì sổ có thể còn file của mail đã bị xoá do
@@ -244,9 +263,17 @@ func (a *App) recoverStuckIntake() {
 			a.intakeLog(fmt.Sprintf("⚠️ Lô %s dở dang: không ghi được sổ lô: %v", b.ID, err))
 			continue
 		}
-		if len(b.Files) > 0 {
-			a.intakeLog(fmt.Sprintf("⚠️ Lô %s dở dang lúc tắt app: đã chép %d file vào chờ xử lý", b.ID, len(b.Files)))
+		if len(items) > 0 {
+			copied += len(items)
+			batches++
+			a.intakeLog(fmt.Sprintf("⚠️ Lô %s dở dang: đã chép %d file vào chờ xử lý", b.ID, len(items)))
 		}
+	}
+	if copied > 0 {
+		a.intakeMu.Lock()
+		a.intake.recoveryNote = fmt.Sprintf("%d lô dở dang: đã chép %d file vào chờ xử lý — %s", batches, copied, reasonIntakeRecovered)
+		a.intakeMu.Unlock()
+		a.publishIntakeStatus()
 	}
 }
 
@@ -267,6 +294,8 @@ func (a *App) startIntake(ctx context.Context) {
 		}
 	}
 	a.recoverStuckIntake()
+	// Quét lần đầu ngay khi frontend sẵn sàng, không đợi trọn một chu kỳ.
+	a.CheckOutlookNow()
 	go a.runIntakeLoop(ctx)
 }
 
@@ -292,6 +321,10 @@ func (a *App) safeIntakeTick() {
 	defer func() {
 		if r := recover(); r != nil {
 			a.setIntakeError(fmt.Sprintf("lỗi không mong muốn: %v", r))
+			// App chạy cả ngày: lô bị bỏ dở bởi panic (sổ còn saved/running)
+			// phải vào chờ xử lý ngay, không đợi lần khởi động sau. Trừ lô
+			// frontend đang chạy — nó vẫn sẽ được đóng bằng FinishIntakeBatch.
+			a.recoverStuckIntakeExcept(a.inFlightBatchID())
 			a.publishIntakeStatus()
 		}
 	}()
@@ -374,9 +407,7 @@ func (a *App) intakeTick() {
 	for _, m := range res.NoAttachment {
 		a.intakeLog(fmt.Sprintf("📭 Mail \"%s\" (%s) không có file đơn hợp lệ — đã đánh dấu đọc", m.Subject, m.Sender))
 	}
-	for _, e := range res.Errors {
-		a.intakeLog("⚠️ Outlook: " + e)
-	}
+	a.logIntakeErrors(res.Errors)
 	if len(res.Uncertain) > 0 {
 		a.pendIntakeFiles(res.Uncertain, reasonIntakeUncertain, now)
 	}
@@ -460,6 +491,36 @@ func (a *App) logIntakeSkipped(mb outlookintake.Mailbox) {
 	}
 	for _, l := range lines {
 		a.intakeLog("⚠️ Outlook bỏ qua: " + l)
+	}
+}
+
+// inFlightBatchID trả mã lô frontend đang chạy, rỗng nếu không có.
+func (a *App) inFlightBatchID() string {
+	if !a.intakeInFlight.Load() {
+		return ""
+	}
+	a.intakeMu.Lock()
+	defer a.intakeMu.Unlock()
+	return a.intake.inFlightID
+}
+
+// logIntakeErrors chỉ log dòng lỗi chưa có ở lần quét trước: mail hỏng
+// vĩnh viễn (không đánh dấu đọc được) sẽ lặp lại mỗi chu kỳ.
+func (a *App) logIntakeErrors(lines []string) {
+	cur := make(map[string]bool, len(lines))
+	var fresh []string
+	a.intakeMu.Lock()
+	prev := a.intake.lastErrors
+	for _, l := range lines {
+		if !prev[l] && !cur[l] {
+			fresh = append(fresh, l)
+		}
+		cur[l] = true
+	}
+	a.intake.lastErrors = cur
+	a.intakeMu.Unlock()
+	for _, l := range fresh {
+		a.intakeLog("⚠️ Outlook: " + l)
 	}
 }
 

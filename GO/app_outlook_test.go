@@ -562,3 +562,136 @@ func TestCheckOutlookNow_DoesNotBlock(t *testing.T) {
 		t.Errorf("intakeWake có %d tín hiệu, want 1", len(h.app.intakeWake))
 	}
 }
+
+func TestSetIntakeReady_WakesLoopOnFalseToTrue(t *testing.T) {
+	h := newIntakeHarness(t, enabledOutlook()) // harness bắt đầu ready=true
+	h.app.SetIntakeReady(true)
+	if n := len(h.app.intakeWake); n != 0 {
+		t.Fatalf("true→true đánh thức %d lần, want 0", n)
+	}
+	h.app.SetIntakeReady(false)
+	if n := len(h.app.intakeWake); n != 0 {
+		t.Fatalf("true→false đánh thức %d lần, want 0", n)
+	}
+	h.app.SetIntakeReady(true)
+	if n := len(h.app.intakeWake); n != 1 {
+		t.Fatalf("false→true: intakeWake có %d tín hiệu, want 1", n)
+	}
+	// Kênh đầy: lần false→true tiếp theo không được chặn.
+	h.app.SetIntakeReady(false)
+	h.app.SetIntakeReady(true)
+	if n := len(h.app.intakeWake); n != 1 {
+		t.Errorf("kênh đầy: intakeWake có %d tín hiệu, want 1", n)
+	}
+	if !h.app.intakeReady.Load() {
+		t.Error("intakeReady = false, want true")
+	}
+}
+
+func TestStartupRecovery_SummaryVisibleInStatus(t *testing.T) {
+	h := newIntakeHarness(t, enabledOutlook())
+	h.app.recoverStuckIntake()
+	if st := h.app.OutlookIntakeStatus(); st.LastError != "" {
+		t.Fatalf("không có lô kẹt mà LastError = %q", st.LastError)
+	}
+
+	src := filepath.Join(h.dir, "a.pdf")
+	if err := os.WriteFile(src, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.app.intakeLedger.Add(outlookintake.Batch{ID: "b1", Created: time.Now(), State: outlookintake.StateRunning, Files: []string{src}}); err != nil {
+		t.Fatal(err)
+	}
+	h.app.recoverStuckIntake()
+
+	st := h.app.OutlookIntakeStatus()
+	if !strings.Contains(st.LastError, "1 file vào chờ xử lý") {
+		t.Fatalf("LastError = %q, want tóm tắt khôi phục", st.LastError)
+	}
+	ev := h.events("intake:status")
+	if len(ev) == 0 || !strings.Contains(ev[len(ev)-1].data[0].(IntakeStatus).LastError, "chờ xử lý") {
+		t.Errorf("intake:status không mang tóm tắt khôi phục: %+v", ev)
+	}
+	// Lỗi thật được ưu tiên; hết lỗi thì tóm tắt hiện lại.
+	h.app.setIntakeError("mở Outlook lỗi")
+	if st := h.app.OutlookIntakeStatus(); st.LastError != "mở Outlook lỗi" {
+		t.Errorf("LastError = %q, want lỗi thật", st.LastError)
+	}
+	h.app.setIntakeError("")
+	if st := h.app.OutlookIntakeStatus(); !strings.Contains(st.LastError, "chờ xử lý") {
+		t.Errorf("LastError = %q, want tóm tắt khôi phục", st.LastError)
+	}
+}
+
+func TestIntakeTick_ErrorsLoggedOnlyWhenNew(t *testing.T) {
+	h := newIntakeHarness(t, enabledOutlook())
+	mb := &fakeIntakeMailbox{
+		mails:   []outlookintake.Mail{onePDFMail("c")},
+		markErr: map[string]error{"c": errors.New("bị khoá")},
+	}
+	h.mailbox = mb
+
+	h.app.intakeTick()
+	if n := len(h.logs()); n != 1 {
+		t.Fatalf("lần 1: %v, want 1 dòng", h.logs())
+	}
+	h.app.intakeTick()
+	if n := len(h.logs()); n != 1 {
+		t.Fatalf("lần 2 (cùng lỗi): %v, want vẫn 1 dòng", h.logs())
+	}
+	mb.mails = append(mb.mails, onePDFMail("d"))
+	mb.markErr["d"] = errors.New("bị khoá")
+	h.app.intakeTick()
+	logs := h.logs()
+	if len(logs) != 2 || !strings.Contains(logs[1], "PO d") {
+		t.Fatalf("lần 3 (thêm mail d lỗi): %v, want thêm đúng dòng của d", logs)
+	}
+	// Lỗi biến mất một lần rồi quay lại thì log lại.
+	mb.mails, mb.markErr = nil, nil
+	h.app.intakeTick()
+	mb.mails = []outlookintake.Mail{onePDFMail("c")}
+	mb.markErr = map[string]error{"c": errors.New("bị khoá")}
+	h.app.intakeTick()
+	if n := len(h.logs()); n != 3 {
+		t.Errorf("lỗi quay lại: %v, want 3 dòng", h.logs())
+	}
+}
+
+func TestSafeIntakeTick_PanicRecoversStuckBatchExceptInFlight(t *testing.T) {
+	h := newIntakeHarness(t, enabledOutlook())
+	// Lô "X" đang chạy ở frontend (giả lập: thành in-flight trong lúc quét).
+	inflightFile := filepath.Join(h.dir, "dang-chay.pdf")
+	if err := os.WriteFile(inflightFile, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.app.intakeLedger.Add(outlookintake.Batch{ID: "X", Created: time.Now(), State: outlookintake.StateRunning, Files: []string{inflightFile}}); err != nil {
+		t.Fatal(err)
+	}
+	h.mailbox = &hookMailbox{
+		fakeIntakeMailbox: fakeIntakeMailbox{mails: []outlookintake.Mail{onePDFMail("m1"), onePDFMail("m2")}},
+		panicOnSave:       "m2",
+		onMark: func(string) {
+			h.app.intakeMu.Lock()
+			h.app.intake.inFlightID = "X"
+			h.app.intakeMu.Unlock()
+			h.app.intakeInFlight.Store(true)
+		},
+	}
+
+	h.app.safeIntakeTick() // m1 đã lưu + đánh dấu đọc, sập ở m2
+
+	pend := filepath.Join(h.app.orderDir, outlookintake.PendingDirName)
+	if _, err := os.Stat(filepath.Join(pend, "091530_don.pdf")); err != nil {
+		t.Fatalf("file của m1 chưa vào chờ xử lý ngay sau panic: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(pend, "dang-chay.pdf")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("lô đang chạy bị chép vào chờ xử lý: %v", err)
+	}
+	stuck := h.app.intakeLedger.Stuck()
+	if len(stuck) != 1 || stuck[0].ID != "X" {
+		t.Errorf("sổ còn = %+v, want chỉ lô X đang chạy", stuck)
+	}
+	if st := h.app.OutlookIntakeStatus(); !strings.Contains(st.LastError, "lỗi không mong muốn") {
+		t.Errorf("LastError = %q", st.LastError)
+	}
+}
