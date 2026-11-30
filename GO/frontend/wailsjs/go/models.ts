@@ -8,6 +8,7 @@ export namespace appsettings {
 	    misa: Record<string, string>;
 	    misa_routing: Record<string, string>;
 	    warehouse: Record<string, string>;
+	    outlook: Record<string, string>;
 	
 	    static createFrom(source: any = {}) {
 	        return new Settings(source);
@@ -22,6 +23,7 @@ export namespace appsettings {
 	        this.misa = source["misa"];
 	        this.misa_routing = source["misa_routing"];
 	        this.warehouse = source["warehouse"];
+	        this.outlook = source["outlook"];
 	    }
 	}
 
@@ -29,6 +31,26 @@ export namespace appsettings {
 
 export namespace main {
 	
+	export class IntakeStatus {
+	    enabled: boolean;
+	    intervalMinutes: number;
+	    lastCheck: string;
+	    lastError: string;
+	    inFlight: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new IntakeStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.intervalMinutes = source["intervalMinutes"];
+	        this.lastCheck = source["lastCheck"];
+	        this.lastError = source["lastError"];
+	        this.inFlight = source["inFlight"];
+	    }
+	}
 	export class MisaPushJob {
 	    key: string;
 	    po: string;
@@ -177,6 +199,27 @@ export namespace main {
 	        this.po = source["po"];
 	        this.system = source["system"];
 	        this.customerCode = source["customerCode"];
+	    }
+	}
+
+}
+
+export namespace outlookintake {
+	
+	export class PendingItem {
+	    file: string;
+	    po: string;
+	    reason: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PendingItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.file = source["file"];
+	        this.po = source["po"];
+	        this.reason = source["reason"];
 	    }
 	}
 

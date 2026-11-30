@@ -10,8 +10,16 @@ export function CancelZaloLogin() {
   return window['go']['main']['App']['CancelZaloLogin']();
 }
 
+export function CheckOutlookNow() {
+  return window['go']['main']['App']['CheckOutlookNow']();
+}
+
 export function ConfirmPrice(arg1, arg2) {
   return window['go']['main']['App']['ConfirmPrice'](arg1, arg2);
+}
+
+export function FinishIntakeBatch(arg1, arg2) {
+  return window['go']['main']['App']['FinishIntakeBatch'](arg1, arg2);
 }
 
 export function GetAppSettings() {
@@ -26,12 +34,20 @@ export function InspectTMDTFiles(arg1) {
   return window['go']['main']['App']['InspectTMDTFiles'](arg1);
 }
 
+export function ListPendingFiles() {
+  return window['go']['main']['App']['ListPendingFiles']();
+}
+
 export function MisaResolveRoutes(arg1) {
   return window['go']['main']['App']['MisaResolveRoutes'](arg1);
 }
 
 export function MisaRouteOptions() {
   return window['go']['main']['App']['MisaRouteOptions']();
+}
+
+export function OutlookIntakeStatus() {
+  return window['go']['main']['App']['OutlookIntakeStatus']();
 }
 
 export function PreviewZaloTargets(arg1) {
@@ -68,6 +84,10 @@ export function SelectFiles() {
 
 export function SendZaloMessages(arg1) {
   return window['go']['main']['App']['SendZaloMessages'](arg1);
+}
+
+export function SetIntakeReady(arg1) {
+  return window['go']['main']['App']['SetIntakeReady'](arg1);
 }
 
 export function UpdateJITPeriod(arg1, arg2, arg3, arg4) {

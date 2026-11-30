@@ -41,6 +41,10 @@ type Settings struct {
 	// bảng gieo trong code chỉ điền chỗ trống, không bao giờ ghi đè, để
 	// sửa hằng số ở bản sau không xê dịch kho của một nhánh nào đang chạy.
 	Warehouse map[string]string `json:"warehouse"`
+	// Outlook giữ cấu hình tự động nhận đơn từ Outlook. Hai khoá quy ước:
+	//   enabled          - "true" mới bật; giá trị khác (kể cả thiếu) là tắt
+	//   interval_minutes - số phút giữa hai lần quét, mặc định 5, tối thiểu 1
+	Outlook map[string]string `json:"outlook"`
 }
 
 // Store đọc/ghi Settings từ 1 file JSON đuôi .bhconfig (không phải
@@ -134,5 +138,8 @@ func ensureMaps(s *Settings) {
 	}
 	if s.Warehouse == nil {
 		s.Warehouse = map[string]string{}
+	}
+	if s.Outlook == nil {
+		s.Outlook = map[string]string{}
 	}
 }

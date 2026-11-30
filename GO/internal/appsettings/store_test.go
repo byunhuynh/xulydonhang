@@ -252,3 +252,39 @@ func TestStore_WarehouseIsNeverNil(t *testing.T) {
 		t.Error("Warehouse is nil, want an empty map")
 	}
 }
+
+// TestStore_OutlookGroupRoundTrips: nhóm Outlook (tự động nhận đơn) phải
+// lưu/đọc lại nguyên vẹn như mọi nhóm khác.
+func TestStore_OutlookGroupRoundTrips(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.bhconfig")
+	store := NewStore(path)
+
+	want := map[string]string{"enabled": "true", "interval_minutes": "10"}
+	if err := store.Save(Settings{Outlook: want}); err != nil {
+		t.Fatalf("Save returned error: %v", err)
+	}
+	settings, err := store.Load("")
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	for k, v := range want {
+		if settings.Outlook[k] != v {
+			t.Errorf("Outlook[%s] = %q, want %q", k, settings.Outlook[k], v)
+		}
+	}
+}
+
+// TestStore_OutlookIsNeverNil: file cũ chưa có khối outlook vẫn ra map rỗng.
+func TestStore_OutlookIsNeverNil(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.bhconfig")
+	if err := os.WriteFile(path, []byte(`{"gid":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := NewStore(path).Load("")
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if settings.Outlook == nil {
+		t.Error("Outlook is nil, want an empty map")
+	}
+}

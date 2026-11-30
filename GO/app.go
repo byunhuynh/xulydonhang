@@ -21,6 +21,7 @@ import (
 	"order-processor/internal/driveupload"
 	"order-processor/internal/fileset"
 	"order-processor/internal/misapush"
+	"order-processor/internal/outlookintake"
 	"order-processor/internal/processing"
 	"order-processor/internal/processing/excelwriter"
 	"order-processor/internal/processing/pricing"
@@ -118,6 +119,19 @@ type App struct {
 	// settings.bhconfig. Nó thay được mật khẩu trong 24h nên đã được
 	// .gitignore loại ra.
 	misaSessionPath string
+
+	// Tự động nhận đơn Outlook (xem app_outlook.go). mailboxOpener mở
+	// Outlook cho MỘT tick rồi đóng; test thay bằng hộp thư giả.
+	mailboxOpener    func() (outlookintake.Mailbox, func(), error)
+	intakeLedger     *outlookintake.Ledger
+	intakeLedgerPath string
+	intakeReady      atomic.Bool
+	intakeInFlight   atomic.Bool
+	intakeNow        func() time.Time
+	intakeWake       chan struct{}
+	intakeCancel     context.CancelFunc
+	intakeMu         sync.Mutex
+	intake           intakeState
 }
 
 // exeDir trả về thư mục chứa chính file .exe đang chạy.
@@ -247,6 +261,15 @@ func NewApp() (*App, error) {
 		tmdtResolve:     make(chan tmdtResolution, 1),
 		misaPusher:      &misapush.HTTPPusher{},
 		misaSessionPath: filepath.Join(resolveRepoDir("settings.ini"), "misa-session.json"),
+		// Sổ lô nằm cạnh settings.bhconfig — lấy đúng thư mục của
+		// appSettingsPath chứ không resolveRepoDir("settings.bhconfig"):
+		// lần chạy đầu file .bhconfig có thể chưa có (xem chú thích ở
+		// trên). Chỉ mở sổ ở startup (cần emitter để báo lỗi); NewApp
+		// không chạm Outlook.
+		mailboxOpener:    openOutlookMailbox,
+		intakeLedgerPath: filepath.Join(filepath.Dir(appSettingsPath), intakeLedgerFileName),
+		intakeNow:        time.Now,
+		intakeWake:       make(chan struct{}, 1),
 	}
 
 	app.storeRefresher = func() error {
@@ -322,6 +345,12 @@ func (a *App) startup(ctx context.Context) {
 	})
 
 	go a.runLockChecker(ctx)
+
+	// ctx riêng để shutdown dừng được vòng lặp Outlook mà không phải chờ
+	// một lời gọi COM đang kẹt.
+	intakeCtx, cancel := context.WithCancel(ctx)
+	a.intakeCancel = cancel
+	a.startIntake(intakeCtx)
 }
 
 // onSecondInstanceLaunch chay TRONG ban dang mo, khi nguoi dung mo app them
@@ -412,6 +441,11 @@ func (a *App) SaveAppSettings(settings appsettings.Settings) error {
 		if err := a.reloadDataSources(settings.Gid); err != nil && a.emitter != nil {
 			a.emitter.Emit("process:log", fmt.Sprintf("⚠️ Đã lưu cấu hình GID nhưng chưa áp dụng ngay được (%v) — lưu lại hoặc khởi động lại app để áp dụng.", err))
 		}
+	}
+	if !reflect.DeepEqual(prev.Outlook, settings.Outlook) {
+		// Đánh thức vòng lặp để bật/tắt và chu kỳ mới có hiệu lực ngay,
+		// không phải đợi hết chu kỳ cũ.
+		a.CheckOutlookNow()
 	}
 	if !reflect.DeepEqual(prev.Warehouse, settings.Warehouse) {
 		if err := a.applyWarehouseSettings(settings.Warehouse); err != nil && a.emitter != nil {
@@ -980,6 +1014,9 @@ func (a *App) RefreshZaloQR() error {
 // shutdown đóng trình duyệt Zalo (nếu đã mở) khi app thoát — tránh để
 // lại 1 tiến trình Chrome mồ côi chạy nền sau khi đóng cửa sổ chính.
 func (a *App) shutdown(ctx context.Context) {
+	if a.intakeCancel != nil {
+		a.intakeCancel()
+	}
 	if a.zaloSender != nil {
 		_ = a.zaloSender.Close()
 	}

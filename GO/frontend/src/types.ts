@@ -92,4 +92,6 @@ export interface AppSettings {
   misa: Record<string, string>
   misa_routing: Record<string, string>
   warehouse: Record<string, string>
+  // Tự động nhận đơn Outlook: enabled ("true"/khác), interval_minutes.
+  outlook: Record<string, string>
 }

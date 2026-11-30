@@ -65,6 +65,10 @@ zalo_profile/
 # trong 24h — không commit, không gửi qua chat) =====
 misa-session.json
 
+# ===== Sổ lô tự động nhận đơn Outlook (trạng thái máy, kèm file tạm khi ghi) =====
+outlook-intake.json
+outlook-intake.json.tmp
+
 # ===== Superpowers scratch (per-plan SDD ledgers/workspaces) =====
 .superpowers/
 
