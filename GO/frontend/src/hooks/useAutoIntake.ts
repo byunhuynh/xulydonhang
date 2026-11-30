@@ -18,12 +18,37 @@ import { REASON, classifyBatch, cleanMisaGroups, type PendingItem } from '../lib
 import {
   buildMisaJobs,
   fileByName,
+  filesWithoutRows,
   fillMissingAsFailed,
   intakeReady,
   selectZaloKeys,
+  shouldRunBatchNow,
+  type ReadyInput,
 } from '../lib/autoIntakeChain'
 
 interface IntakeBatch { id: string; files: string[] }
+
+type StoreState = ReturnType<typeof useAppStore.getState>
+
+function readyInputOf(s: StoreState): ReadyInput {
+  return {
+    enabled: !!s.intakeStatus?.enabled,
+    tableOrigin: s.tableOrigin,
+    isProcessing: s.isProcessing,
+    isPushing: s.isPushing,
+    zaloSending: s.zaloSending,
+    misaModalOpen: s.misaModalOpen,
+    settingsOpen: s.settingsTab !== null,
+    tmdtMissingOpen: s.tmdtMissing !== null,
+    tmdtRangeOpen: s.tmdtRangeOpen,
+    autoRunning: s.autoRunning,
+  }
+}
+
+// Lô tới lúc UI đang bận được giữ ở đây, chạy khi UI rảnh (xem
+// shouldRunBatchNow). Chưa gọi FinishIntakeBatch nên Go vẫn giữ InFlight và
+// không phát lô thứ hai. Biến cấp module vì App chỉ mount hook này một lần.
+let heldBatch: IntakeBatch | null = null
 
 // Rộng tay: lô lớn + đăng nhập Zalo/MISA có thể lâu. Chỉ để một sự kiện bị
 // lạc không bao giờ làm chuỗi treo mãi mà bỏ qua FinishIntakeBatch.
@@ -84,7 +109,14 @@ async function runChain(batch: IntakeBatch, onItems: (items: PendingItem[]) => v
     processWait.cancel()
     throw new Error('ProcessFiles lỗi')
   }
-  if (!(await processWait.done)) throw new Error('không thấy process:done')
+  if (!(await processWait.done)) {
+    // Mất process:done (hoặc Go từ chối lô mà không phát sự kiện): nhả nút
+    // để UI không kẹt "ĐANG XỬ LÝ..." mãi. Nếu Go thật ra vẫn đang chạy thì
+    // reserveBatch phía Go vẫn chặn lô chồng, và process:done tới muộn chỉ
+    // đặt lại false lần nữa.
+    store().setProcessing(false)
+    throw new Error('không thấy process:done')
+  }
 
   const rows = store().rows
   // Mốc giờ thường do ResultTable đóng dấu, nhưng nó chỉ chạy khi tab Xử lý
@@ -150,8 +182,9 @@ async function runChain(batch: IntakeBatch, onItems: (items: PendingItem[]) => v
     }
   }
 
-  // (5) Phân loại.
-  return classifyBatch({
+  // (5) Phân loại. File không ra dòng nào thì classifyBatch không thấy —
+  // thêm riêng để không file nào của lô lọt im lặng.
+  const classified = classifyBatch({
     rows,
     groupKey: groupKeyFor,
     fileByName: fileByName(rest),
@@ -161,12 +194,22 @@ async function runChain(batch: IntakeBatch, onItems: (items: PendingItem[]) => v
     noExcelRowKeys: skipped.map((s) => s.key),
     tmdtFiles,
   })
+  return [...classified, ...filesWithoutRows(rest, rows)]
 }
 
 async function handleBatch(batch: IntakeBatch) {
   const store = useAppStore.getState
   if (store().autoRunning) {
     store().appendLog(`⚠️ Bỏ qua lô Outlook ${batch.id}: đang chạy một lô tự động khác.`)
+    return
+  }
+  if (!shouldRunBatchNow(readyInputOf(store()))) {
+    if (heldBatch && heldBatch.id !== batch.id) {
+      store().appendLog(`⚠️ Bỏ qua lô Outlook ${batch.id}: đã có lô ${heldBatch.id} đang chờ.`)
+      return
+    }
+    heldBatch = batch
+    store().appendLog(`⏸️ Lô Outlook ${batch.id} chờ tới khi app rảnh`)
     return
   }
   const files = batch.files ?? []
@@ -203,14 +246,26 @@ export function useAutoIntake() {
   const tmdtMissingOpen = useAppStore((s) => s.tmdtMissing !== null)
   const autoRunning = useAppStore((s) => s.autoRunning)
 
-  const ready = intakeReady({
+  const tmdtRangeOpen = useAppStore((s) => s.tmdtRangeOpen)
+
+  const input: ReadyInput = {
     enabled, tableOrigin, isProcessing, isPushing, zaloSending,
-    misaModalOpen, settingsOpen, tmdtMissingOpen, autoRunning,
-  })
+    misaModalOpen, settingsOpen, tmdtMissingOpen, tmdtRangeOpen, autoRunning,
+  }
+  const ready = intakeReady(input)
+  const canRunHeld = shouldRunBatchNow(input)
 
   useEffect(() => {
     SetIntakeReady(ready).catch(() => {})
   }, [ready])
+
+  // Lô đang bị giữ: chạy ngay khi UI rảnh lại.
+  useEffect(() => {
+    if (!canRunHeld || !heldBatch) return
+    const b = heldBatch
+    heldBatch = null
+    void handleBatch(b)
+  }, [canRunHeld])
 
   useEffect(() => {
     const { setIntakeStatus, appendLog } = useAppStore.getState()

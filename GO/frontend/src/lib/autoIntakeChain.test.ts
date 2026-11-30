@@ -4,9 +4,11 @@ import assert from 'node:assert/strict'
 import {
   buildMisaJobs,
   fileByName,
+  filesWithoutRows,
   fillMissingAsFailed,
   intakeReady,
   selectZaloKeys,
+  shouldRunBatchNow,
   type ReadyInput,
 } from './autoIntakeChain.ts'
 import { REASON } from './autoIntake.ts'
@@ -83,7 +85,7 @@ test('fillMissingAsFailed: file chưa có mục nào nhận lý do lỗi xử l�
 const readyBase: ReadyInput = {
   enabled: true, tableOrigin: 'empty', isProcessing: false, isPushing: false,
   zaloSending: false, misaModalOpen: false, settingsOpen: false, tmdtMissingOpen: false,
-  autoRunning: false,
+  tmdtRangeOpen: false, autoRunning: false,
 }
 
 test('intakeReady: mọi điều kiện thoả → true; auto/released cũng chạy được', () => {
@@ -96,7 +98,27 @@ test('intakeReady: bất kỳ điều kiện chặn nào → false', () => {
   const blockers: Partial<ReadyInput>[] = [
     { enabled: false }, { tableOrigin: 'manual' }, { isProcessing: true }, { isPushing: true },
     { zaloSending: true }, { misaModalOpen: true }, { settingsOpen: true },
-    { tmdtMissingOpen: true }, { autoRunning: true },
+    { tmdtMissingOpen: true }, { tmdtRangeOpen: true }, { autoRunning: true },
   ]
   for (const b of blockers) assert.equal(intakeReady({ ...readyBase, ...b }), false, JSON.stringify(b))
+})
+
+test('shouldRunBatchNow: lô đã tải thì chạy cả khi vừa tắt tự động, nhưng chờ khi UI bận', () => {
+  assert.equal(shouldRunBatchNow(readyBase), true)
+  assert.equal(shouldRunBatchNow({ ...readyBase, enabled: false }), true)
+  assert.equal(shouldRunBatchNow({ ...readyBase, tableOrigin: 'released' }), true)
+  const busy: Partial<ReadyInput>[] = [
+    { tableOrigin: 'manual' }, { isProcessing: true }, { isPushing: true }, { zaloSending: true },
+    { misaModalOpen: true }, { settingsOpen: true }, { tmdtMissingOpen: true },
+    { tmdtRangeOpen: true }, { autoRunning: true },
+  ]
+  for (const b of busy) assert.equal(shouldRunBatchNow({ ...readyBase, ...b }), false, JSON.stringify(b))
+})
+
+test('filesWithoutRows: file không ra dòng nào → lỗi xử lý; file có dòng thì bỏ qua', () => {
+  const rows = [row({ fileName: 'a.pdf' }), row({ fileName: 'c.pdf', statusKind: 'failed' })]
+  assert.deepEqual(filesWithoutRows(['C:\\o\\a.pdf', 'C:\\o\\b.pdf', 'D:/o/c.pdf'], rows), [
+    { file: 'C:\\o\\b.pdf', po: '', reason: REASON.failed },
+  ])
+  assert.deepEqual(filesWithoutRows(['x.pdf'], []), [{ file: 'x.pdf', po: '', reason: REASON.failed }])
 })

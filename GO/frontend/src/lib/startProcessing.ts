@@ -12,6 +12,12 @@ export async function startProcessing(
   origin: 'manual' | 'auto',
 ): Promise<void> {
   const s = useAppStore.getState()
+  if (origin === 'manual' && s.autoRunning) {
+    // Lối vào tay còn sót (vd. modal khoảng ngày TMĐT mở từ trước khi lô tự
+    // động bắt đầu): resetRows lúc này xoá bảng mà chuỗi tự động đang đọc.
+    s.appendLog('⚠️ Đang chạy lô tự động từ Outlook — đợi xong rồi bấm xử lý lại.')
+    return
+  }
   s.resetRows()
   if (origin === 'auto') {
     // ResultTable tự dọn các thứ này khi bảng rỗng, nhưng chỉ khi nó đang

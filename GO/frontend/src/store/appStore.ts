@@ -85,6 +85,8 @@ interface AppState {
   setTableOrigin: (origin: TableOrigin) => void
   misaModalOpen: boolean
   setMisaModalOpen: (open: boolean) => void
+  tmdtRangeOpen: boolean
+  setTmdtRangeOpen: (open: boolean) => void
   zaloSending: boolean
   setZaloSending: (sending: boolean) => void
   autoRunning: boolean
@@ -148,6 +150,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   // Các cờ dưới đây nằm ở store (không phải state cục bộ) vì useAutoIntake
   // cần đọc chúng để báo Go "UI đang rảnh" (SetIntakeReady).
   misaModalOpen: false,
+  // Modal chọn khoảng ngày TMĐT của lô tay: bấm xác nhận là resetRows, nên
+  // tự động không được chạy chen khi nó đang mở.
+  tmdtRangeOpen: false,
   zaloSending: false,
   // true suốt chuỗi tự động (xử lý → Zalo → MISA → FinishIntakeBatch):
   // khoá nút tay để người dùng không chen một lô tay vào giữa.
@@ -262,6 +267,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setTMDTMissing: (list) => set({ tmdtMissing: list && list.length > 0 ? list : null }),
   setTableOrigin: (tableOrigin) => set({ tableOrigin }),
   setMisaModalOpen: (misaModalOpen) => set({ misaModalOpen }),
+  setTmdtRangeOpen: (tmdtRangeOpen) => set({ tmdtRangeOpen }),
   setZaloSending: (zaloSending) => set({ zaloSending }),
   setAutoRunning: (autoRunning) => set({ autoRunning }),
   setIntakeStatus: (intakeStatus) => set({ intakeStatus }),

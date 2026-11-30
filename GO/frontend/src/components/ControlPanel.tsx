@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { FaCloudArrowUp, FaRocket, FaSpinner } from 'react-icons/fa6'
 import { useAppStore } from '../store/appStore'
 import { InspectTMDTFiles } from '../../wailsjs/go/main/App'
@@ -21,6 +21,13 @@ export function ControlPanel() {
   // Danh sách file TMĐT đang chờ người dùng chọn khoảng ngày. Modal chỉ
   // bật khi người dùng bấm "Xử lý" — thả file vào không hỏi gì.
   const [pendingTMDT, setPendingTMDT] = useState<string[] | null>(null)
+  // Báo store modal đang mở để tự động Outlook không chạy chen (intakeReady).
+  const tmdtRangeOpen = pendingTMDT !== null
+  useEffect(() => {
+    const setOpen = useAppStore.getState().setTmdtRangeOpen
+    setOpen(tmdtRangeOpen)
+    return () => setOpen(false)
+  }, [tmdtRangeOpen])
   // Modal chọn đơn + nhánh kế toán để đẩy lên MISA.
   const [isMisaOpen, setIsMisaOpen] = useState(false)
 

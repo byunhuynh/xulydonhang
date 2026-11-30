@@ -19,6 +19,9 @@ export function ZaloSendButton() {
   // Outlook cũng bật cờ này lúc gửi, và cần đọc nó để biết UI có rảnh.
   const sending = useAppStore((s) => s.zaloSending)
   const setSending = useAppStore((s) => s.setZaloSending)
+  // Chuỗi tự động đang đọc/ghi bảng: gửi tay lúc này dễ gửi trùng nhóm mà
+  // chuỗi cũng đang gửi.
+  const autoRunning = useAppStore((s) => s.autoRunning)
 
   async function handleSendZalo() {
     // Dựng job ở lib/zaloJobs.ts để chuỗi tự động nhận Outlook dùng chung.
@@ -42,7 +45,8 @@ export function ZaloSendButton() {
     <button
       type="button"
       onClick={handleSendZalo}
-      disabled={sending || selectedPOs.size === 0}
+      disabled={sending || selectedPOs.size === 0 || autoRunning}
+      title={autoRunning ? 'Đang chạy lô tự động từ Outlook' : undefined}
       className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-sans text-xs font-bold text-white transition-[filter] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:brightness-100"
       style={{ backgroundColor: '#0068FF' }}
     >

@@ -7,11 +7,15 @@ import { REASON, type PendingItem } from './autoIntake.ts'
 
 export type TableOrigin = 'empty' | 'manual' | 'auto' | 'released'
 
+function baseName(p: string): string {
+  return p.split(/[\\/]/).pop() ?? p
+}
+
 // fileByName: OrderRow.fileName là tên gốc, classifyBatch cần đường dẫn
 // tuyệt đối để Go chép đúng file. Đường dẫn Windows nên tách cả \ lẫn /.
 export function fileByName(paths: string[]): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const p of paths) out[p.split(/[\\/]/).pop() ?? p] = p
+  for (const p of paths) out[baseName(p)] = p
   return out
 }
 
@@ -62,6 +66,16 @@ export function fillMissingAsFailed(files: string[], items: PendingItem[]): Pend
   return out
 }
 
+// filesWithoutRows: classifyBatch chỉ thấy file có dòng trên bảng. File của
+// lô mà xử lý không ra dòng nào (kể cả dòng lỗi) sẽ lọt im lặng — đưa nó
+// vào chờ xử lý với lý do lỗi xử lý.
+export function filesWithoutRows(files: string[], rows: OrderRow[]): PendingItem[] {
+  const seen = new Set(rows.map((r) => r.fileName))
+  return files
+    .filter((f) => !seen.has(baseName(f)))
+    .map((f) => ({ file: f, po: '', reason: REASON.failed }))
+}
+
 export interface ReadyInput {
   enabled: boolean
   tableOrigin: TableOrigin
@@ -71,6 +85,7 @@ export interface ReadyInput {
   misaModalOpen: boolean
   settingsOpen: boolean
   tmdtMissingOpen: boolean
+  tmdtRangeOpen: boolean // modal chọn khoảng ngày TMĐT của lô tay đang mở
   autoRunning: boolean
 }
 
@@ -86,6 +101,16 @@ export function intakeReady(s: ReadyInput): boolean {
     !s.misaModalOpen &&
     !s.settingsOpen &&
     !s.tmdtMissingOpen &&
+    !s.tmdtRangeOpen &&
     !s.autoRunning
   )
+}
+
+// shouldRunBatchNow: Go chỉ xét ready lúc BẮT ĐẦU tick rồi mất vài giây tải
+// mail, nên intake:batch có thể tới khi UI vừa bận (người dùng bấm xử lý
+// tay). Khi đó phải GIỮ lô lại chứ không chạy đè lên bảng/sự kiện của lô
+// tay. Bỏ qua enabled: file đã tải và mail đã đánh dấu đọc, tắt tự động
+// giữa chừng vẫn phải xử lý nốt lô này.
+export function shouldRunBatchNow(s: ReadyInput): boolean {
+  return intakeReady({ ...s, enabled: true })
 }
