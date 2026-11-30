@@ -5,7 +5,6 @@ package outlookintake
 import (
 	"errors"
 	"fmt"
-	"runtime"
 	"sync"
 	"time"
 
@@ -19,18 +18,14 @@ const (
 	olMail        = 43
 )
 
-// ErrMailboxClosed trả về khi gọi method sau Close.
-var ErrMailboxClosed = errors.New("outlook: mailbox đã đóng")
-
 // COMMailbox nói chuyện với Outlook bản cài máy qua COM.
-// COM theo mô hình STA: mọi lời gọi phải chạy trên đúng một luồng OS đã
-// CoInitialize, nên ta giữ một goroutine khoá luồng và đẩy việc qua channel.
+// COM theo mô hình STA: mọi lời gọi chạy trên một goroutine khoá luồng
+// (callWorker), có timeout để hộp thoại bảo mật không treo cả app.
 type COMMailbox struct {
-	calls chan func()
-	done  chan struct{}
+	w callWorker
 
-	mu     sync.Mutex
-	closed bool
+	skipMu      sync.Mutex
+	lastSkipped []string
 
 	// Chỉ được chạm từ goroutine COM.
 	app *ole.IDispatch
@@ -39,42 +34,32 @@ type COMMailbox struct {
 
 // OpenOutlook gắn vào Outlook đang chạy; chưa chạy thì khởi động nó.
 func OpenOutlook() (*COMMailbox, error) {
-	m := &COMMailbox{calls: make(chan func()), done: make(chan struct{})}
-	initErr := make(chan error, 1)
-	go m.loop(initErr)
-	if err := <-initErr; err != nil {
-		<-m.done
+	m := &COMMailbox{}
+	if err := m.w.start(comCallTimeout, m.initCOM, m.cleanupCOM); err != nil {
 		return nil, err
 	}
 	return m, nil
 }
 
-func (m *COMMailbox) loop(initErr chan<- error) {
-	defer close(m.done)
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-
+// initCOM chạy trên goroutine COM; lỗi thì tự dọn sạch phần đã mở.
+func (m *COMMailbox) initCOM() error {
 	if err := ole.CoInitializeEx(0, ole.COINIT_APARTMENTTHREADED); err != nil {
 		// S_FALSE (đã init trên luồng này) vẫn coi là dùng được.
 		var oe *ole.OleError
 		if !errors.As(err, &oe) || oe.Code() != 1 {
-			initErr <- fmt.Errorf("outlook: CoInitializeEx: %w", err)
-			return
+			return fmt.Errorf("outlook: CoInitializeEx: %w", err)
 		}
 	}
-	defer ole.CoUninitialize()
-
 	if err := m.attach(); err != nil {
-		m.releaseApp()
-		initErr <- err
-		return
+		m.cleanupCOM()
+		return err
 	}
-	initErr <- nil
+	return nil
+}
 
-	for f := range m.calls {
-		f()
-	}
+func (m *COMMailbox) cleanupCOM() {
 	m.releaseApp()
+	ole.CoUninitialize()
 }
 
 // attach lấy Outlook.Application và Namespace MAPI.
@@ -113,37 +98,26 @@ func (m *COMMailbox) releaseApp() {
 	}
 }
 
-// do chạy f trên goroutine COM và chờ xong.
-func (m *COMMailbox) do(f func() error) error {
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return ErrMailboxClosed
-	}
-	res := make(chan error, 1)
-	// Gửi khi còn giữ khoá để Close không đóng channel giữa chừng.
-	m.calls <- func() { res <- f() }
-	m.mu.Unlock()
-	return <-res
+func (m *COMMailbox) do(f func() error) error { return m.w.do(f) }
+
+// Close dừng goroutine COM và CoUninitialize. Gọi nhiều lần vô hại; nếu một
+// lời gọi còn kẹt trong Outlook thì chờ có giới hạn rồi trả lỗi, không treo.
+func (m *COMMailbox) Close() error { return m.w.close() }
+
+// LastSkipped trả mô tả các mail/đính kèm bị bỏ qua ở lần ListUnread thành
+// công gần nhất, để người gọi ghi log. Mail bị bỏ vẫn chưa đọc, lần sau thử lại.
+func (m *COMMailbox) LastSkipped() []string {
+	m.skipMu.Lock()
+	defer m.skipMu.Unlock()
+	return append([]string(nil), m.lastSkipped...)
 }
 
-// Close dừng goroutine COM và CoUninitialize. Gọi nhiều lần vô hại.
-func (m *COMMailbox) Close() error {
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return nil
-	}
-	m.closed = true
-	close(m.calls)
-	m.mu.Unlock()
-	<-m.done
-	return nil
-}
-
-// ListUnread liệt kê mail chưa đọc trong Inbox mặc định.
+// ListUnread liệt kê mail chưa đọc trong Inbox mặc định. Chỉ lỗi cấp thư mục
+// mới làm hỏng cả lần gọi; một mail đọc lỗi thì bỏ qua (ghi vào LastSkipped)
+// để một mail xấu không chặn tự động mãi mãi.
 func (m *COMMailbox) ListUnread() ([]Mail, error) {
 	var out []Mail
+	var skipped []string
 	err := m.do(func() error {
 		inbox, err := callDisp(m.ns, "GetDefaultFolder", olFolderInbox)
 		if err != nil {
@@ -166,67 +140,97 @@ func (m *COMMailbox) ListUnread() ([]Mail, error) {
 			return fmt.Errorf("outlook: Items.Count: %w", err)
 		}
 		for i := 1; i <= n; i++ {
-			mail, ok, err := readMailAt(unread, i)
-			if err != nil {
-				return err
-			}
+			mail, ok, skips := readMailAt(unread, i)
+			skipped = append(skipped, skips...)
 			if ok {
 				out = append(out, mail)
 			}
 		}
 		return nil
 	})
-	return out, err
+	if err != nil {
+		// Hết giờ thì closure có thể vẫn đang ghi out/skipped: không đọc chúng.
+		return nil, err
+	}
+	m.skipMu.Lock()
+	m.lastSkipped = skipped
+	m.skipMu.Unlock()
+	return out, nil
 }
 
-// readMailAt đọc item thứ i; ok=false nếu không phải olMail (lịch họp, báo cáo gửi...).
-func readMailAt(items *ole.IDispatch, i int) (Mail, bool, error) {
+// readMailAt đọc item thứ i. ok=false khi không phải olMail (lịch họp, báo
+// cáo gửi...) hoặc đọc lỗi; skips mô tả những gì bị bỏ qua.
+func readMailAt(items *ole.IDispatch, i int) (mail Mail, ok bool, skips []string) {
+	skip := func(what string, err error) (Mail, bool, []string) {
+		return Mail{}, false, append(skips, fmt.Sprintf("mail #%d: %s: %v", i, what, err))
+	}
+	// Collection co lại khi user đọc/xoá mail giữa chừng → Item(i) lỗi, bỏ qua.
 	item, err := callDisp(items, "Item", i)
 	if err != nil {
-		return Mail{}, false, fmt.Errorf("outlook: Items.Item(%d): %w", i, err)
+		return skip("Items.Item", err)
 	}
 	defer item.Release()
 
 	class, err := getInt(item, "Class")
-	if err != nil || class != olMail {
+	if err != nil {
+		return skip("Class", err)
+	}
+	if class != olMail {
 		return Mail{}, false, nil
 	}
-	var mail Mail
 	if mail.EntryID, err = getString(item, "EntryID"); err != nil {
-		return Mail{}, false, fmt.Errorf("outlook: EntryID: %w", err)
+		return skip("EntryID", err)
 	}
 	if mail.Subject, err = getString(item, "Subject"); err != nil {
-		return Mail{}, false, fmt.Errorf("outlook: Subject: %w", err)
+		return skip("Subject", err)
 	}
 	if mail.Sender, err = getString(item, "SenderEmailAddress"); err != nil {
-		return Mail{}, false, fmt.Errorf("outlook: SenderEmailAddress: %w", err)
+		return skip("SenderEmailAddress", err)
 	}
 	if mail.Received, err = getTime(item, "ReceivedTime"); err != nil {
-		return Mail{}, false, fmt.Errorf("outlook: ReceivedTime: %w", err)
+		return skip("ReceivedTime", err)
 	}
 
+	// Không đọc được danh sách đính kèm thì phải bỏ cả mail: trả về mail
+	// "không đính kèm" sẽ khiến Collect đánh dấu đã đọc và mất đơn.
 	atts, err := getDisp(item, "Attachments")
 	if err != nil {
-		return Mail{}, false, fmt.Errorf("outlook: Attachments: %w", err)
+		return skip("Attachments", err)
 	}
 	defer atts.Release()
 	n, err := getInt(atts, "Count")
 	if err != nil {
-		return Mail{}, false, fmt.Errorf("outlook: Attachments.Count: %w", err)
+		return skip("Attachments.Count", err)
 	}
+	failed := 0
 	for j := 1; j <= n; j++ {
-		att, err := callDisp(atts, "Item", j)
+		name, err := attachmentName(atts, j)
 		if err != nil {
-			return Mail{}, false, fmt.Errorf("outlook: Attachments.Item(%d): %w", j, err)
-		}
-		name, err := getString(att, "FileName")
-		att.Release()
-		if err != nil {
-			return Mail{}, false, fmt.Errorf("outlook: Attachment.FileName: %w", err)
+			// Đính kèm OLE/nhúng có thể không có FileName: chỉ bỏ đính kèm đó.
+			failed++
+			skips = append(skips, fmt.Sprintf("mail #%d: đính kèm #%d: %v", i, j, err))
+			continue
 		}
 		mail.Attachments = append(mail.Attachments, Attachment{Index: j, FileName: name})
 	}
-	return mail, true, nil
+	if failed > 0 && len(mail.Attachments) == 0 {
+		// Mọi đính kèm đều lỗi: giữ mail chưa đọc thay vì coi là mail trơn.
+		return skip("đính kèm", fmt.Errorf("không đọc được đính kèm nào trong %d", n))
+	}
+	return mail, true, skips
+}
+
+func attachmentName(atts *ole.IDispatch, j int) (string, error) {
+	att, err := callDisp(atts, "Item", j)
+	if err != nil {
+		return "", fmt.Errorf("Attachments.Item: %w", err)
+	}
+	defer att.Release()
+	name, err := getString(att, "FileName")
+	if err != nil {
+		return "", fmt.Errorf("FileName: %w", err)
+	}
+	return name, nil
 }
 
 // SaveAttachment lưu đính kèm thứ index (1-based) của mail ra dst.
