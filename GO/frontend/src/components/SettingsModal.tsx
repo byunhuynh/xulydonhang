@@ -75,7 +75,7 @@ export function SettingsModal({ onClose, initialTab }: SettingsModalProps) {
     <div ref={backdropRef} className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60" onClick={onClose}>
       <div
         ref={cardRef}
-        className="flex max-h-[80vh] w-[680px] flex-col rounded-xl border border-border bg-panel p-4"
+        className="flex max-h-[80vh] w-[min(760px,calc(100vw-32px))] flex-col rounded-xl border border-border bg-panel p-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between">

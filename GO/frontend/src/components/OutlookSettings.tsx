@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ListOutlookAccounts } from '../../wailsjs/go/main/App'
+import { Select } from './Select'
 
 interface OutlookSettingsProps {
   entries: Record<string, string> | undefined
@@ -69,19 +70,20 @@ export function OutlookSettings({ entries, onChange }: OutlookSettingsProps) {
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center gap-2 font-sans text-xs text-ink">
           <span className="font-semibold">Tài khoản nhận đơn</span>
-          <select
+          <Select
+            className="min-w-0 flex-1"
             value={account}
-            onChange={(e) => patch({ account: e.target.value })}
-            className="min-w-0 flex-1 rounded-lg border border-border bg-bg px-2 py-1 font-mono text-xs text-ink outline-none focus:border-accent"
-          >
-            <option value="">— Chưa chọn —</option>
-            {known.map((a) => (
-              <option key={accountKey(a)} value={accountKey(a)}>
-                {a.email && a.name && a.name !== a.email ? `${a.name} <${a.email}>` : accountKey(a)}
-              </option>
-            ))}
-            {savedMissing && <option value={account}>{account} (không thấy trong Outlook)</option>}
-          </select>
+            onChange={(v) => patch({ account: v })}
+            options={[
+              { value: '', label: '— Chưa chọn —', muted: true },
+              ...known.map((a) => ({
+                value: accountKey(a),
+                label: a.name || a.email,
+                hint: a.email && a.name && a.name !== a.email ? a.email : undefined,
+              })),
+              ...(savedMissing ? [{ value: account, label: account, hint: 'không thấy trong Outlook', muted: true }] : []),
+            ]}
+          />
           <button
             type="button"
             onClick={() => void loadAccounts()}

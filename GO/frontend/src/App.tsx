@@ -3,6 +3,7 @@ import { FaGears, FaCircleInfo, FaGear } from 'react-icons/fa6'
 import { ProcessTab } from './components/ProcessTab'
 import { InfoTab } from './components/InfoTab'
 import { SettingsModal } from './components/SettingsModal'
+import { OutlookToggle } from './components/OutlookToggle'
 import { TitleBar } from './components/TitleBar'
 import { LockOverlay } from './components/LockOverlay'
 import { ZaloQRModal } from './components/ZaloQRModal'
@@ -79,6 +80,7 @@ function App() {
         >
           <FaGear size={14} />
         </button>
+        <OutlookToggle />
         <div className="ml-auto flex items-center gap-2 rounded-full border border-border px-3 py-1.5 font-mono text-[11px] text-muted">
           <span
             className={`h-1.5 w-1.5 rounded-full ${
