@@ -51,6 +51,7 @@ type intakeState struct {
 	hasPublished  bool
 	lastSkipped   string // tập LastSkipped của lần trước (đã sắp xếp, nối \n) để không log lặp
 	ledgerOpenErr string // sổ không mở được thì tự động tắt, giữ lỗi để báo mãi
+	inFlightID    string // lô đang chạy; FinishIntakeBatch chỉ nhận đúng lô này
 }
 
 func intakeEnabled(cfg map[string]string) bool {
@@ -186,8 +187,19 @@ func (a *App) ListPendingFiles() ([]string, error) {
 // FinishIntakeBatch đóng lô tự động: chép file có vấn đề vào chờ xử lý rồi
 // đánh dấu lô done. Chép lỗi thì GIỮ lô ở running để lần khởi động sau
 // recoverStuckIntake chép lại toàn bộ — thà trùng còn hơn mất đơn. InFlight
-// luôn được nhả để tự động không kẹt mãi.
+// luôn được nhả để tự động không kẹt mãi. Mã lô khác lô đang chạy thì từ
+// chối và KHÔNG nhả InFlight: lời gọi lạc không được mở đường cho lô mới
+// chạy chồng lên lô thật còn dở.
 func (a *App) FinishIntakeBatch(batchID string, items []outlookintake.PendingItem) error {
+	a.intakeMu.Lock()
+	current := a.intake.inFlightID
+	if !a.intakeInFlight.Load() || batchID != current {
+		a.intakeMu.Unlock()
+		return fmt.Errorf("lô %q không phải lô tự động đang chạy (%q)", batchID, current)
+	}
+	a.intake.inFlightID = ""
+	a.intakeMu.Unlock()
+
 	defer a.publishIntakeStatus()
 	defer a.intakeInFlight.Store(false)
 
@@ -215,6 +227,12 @@ func (a *App) recoverStuckIntake() {
 	for _, b := range a.intakeLedger.Stuck() {
 		items := make([]outlookintake.PendingItem, 0, len(b.Files))
 		for _, f := range b.Files {
+			// Sập giữa lần quét thì sổ có thể còn file của mail đã bị xoá do
+			// đánh dấu đọc hỏng (mail đó vẫn chưa đọc, lần sau tải lại). Bỏ
+			// qua file không còn, kẻo lô kẹt mãi vì chép lỗi.
+			if _, err := os.Stat(f); errors.Is(err, os.ErrNotExist) {
+				continue
+			}
 			items = append(items, outlookintake.PendingItem{File: f, Reason: reasonIntakeRecovered})
 		}
 		if _, err := outlookintake.CopyToPending(a.orderDir, items, a.intakeTime()); err != nil {
@@ -299,13 +317,13 @@ func (a *App) intakeTick() {
 		return
 	}
 	a.intakeMu.Lock()
-	ledgerErr := a.intake.ledgerOpenErr
+	openErr := a.intake.ledgerOpenErr
 	a.intakeMu.Unlock()
 	if a.intakeLedger == nil || a.mailboxOpener == nil {
-		if ledgerErr == "" {
-			ledgerErr = "tự động Outlook chưa được khởi tạo"
+		if openErr == "" {
+			openErr = "tự động Outlook chưa được khởi tạo"
 		}
-		a.setIntakeError(ledgerErr)
+		a.setIntakeError(openErr)
 		return
 	}
 
@@ -318,13 +336,40 @@ func (a *App) intakeTick() {
 	// Đóng sau mỗi tick: Outlook có thể bị tắt giữa hai lần quét.
 	defer closeMailbox()
 
-	res, err := outlookintake.Collect(mb, a.orderDir, now, fileset.IsAllowed)
+	// Ghi sổ dần theo từng mail, TRƯỚC khi mail bị đánh dấu đọc: app tắt hay
+	// sập giữa lần quét thì khôi phục lúc khởi động vẫn thấy file đã tải.
+	// Lô chỉ được thêm vào sổ khi có mail đầu tiên có file, để lần quét rỗng
+	// (mỗi 5 phút) không ghi đĩa và sổ không phình.
+	batchID := outlookintake.BatchID(now)
+	added := false
+	var ledgerErr error
+	onSaved := func(mailID string, files []string) error {
+		if !added {
+			if err := a.intakeLedger.Add(outlookintake.Batch{ID: batchID, Created: now, State: outlookintake.StateSaved}); err != nil {
+				ledgerErr = err
+				return err
+			}
+			added = true
+		}
+		if err := a.intakeLedger.AppendFiles(batchID, mailID, files); err != nil {
+			ledgerErr = err
+			return err
+		}
+		return nil
+	}
+
+	res, err := outlookintake.Collect(mb, a.orderDir, now, fileset.IsAllowed, onSaved)
 	a.logIntakeSkipped(mb)
 	if err != nil {
 		a.setIntakeCheck(now, fmt.Errorf("đọc hộp thư Outlook lỗi: %w", err))
 		return
 	}
-	a.setIntakeCheck(now, nil)
+	if ledgerErr != nil {
+		// Mail liên quan vẫn chưa đọc (Collect đã xoá file), lần sau thử lại.
+		a.setIntakeCheck(now, fmt.Errorf("không ghi được sổ lô, mail để chưa đọc: %w", ledgerErr))
+	} else {
+		a.setIntakeCheck(now, nil)
+	}
 
 	for _, m := range res.NoAttachment {
 		a.intakeLog(fmt.Sprintf("📭 Mail \"%s\" (%s) không có file đơn hợp lệ — đã đánh dấu đọc", m.Subject, m.Sender))
@@ -335,44 +380,63 @@ func (a *App) intakeTick() {
 	if len(res.Uncertain) > 0 {
 		a.pendIntakeFiles(res.Uncertain, reasonIntakeUncertain, now)
 	}
-	if len(res.Batch.Files) == 0 {
+	if !added {
 		return
 	}
 
 	b := res.Batch
-	if err := a.intakeLedger.Add(b); err != nil {
+	// Đồng bộ sổ với kết quả cuối: file của mail đánh dấu đọc hỏng đã bị xoá,
+	// file "chưa rõ" đã vào chờ xử lý — cả hai không được nằm lại trong lô.
+	if err := a.intakeLedger.SetFiles(b.ID, b.MailIDs, b.Files); err != nil {
 		a.intakeLedgerFailed(b, err, now)
+		return
+	}
+	if len(b.Files) == 0 {
+		if err := a.intakeLedger.SetState(b.ID, outlookintake.StateDone); err != nil {
+			a.setIntakeError(fmt.Sprintf("không ghi được sổ lô: %v", err))
+		}
 		return
 	}
 	if err := a.intakeLedger.SetState(b.ID, outlookintake.StateRunning); err != nil {
 		a.intakeLedgerFailed(b, err, now)
 		return
 	}
+	a.intakeMu.Lock()
+	a.intake.inFlightID = b.ID
+	a.intakeMu.Unlock()
 	a.intakeInFlight.Store(true)
 	a.intakeLog(fmt.Sprintf("📥 Outlook: lô %s có %d file từ %d mail", b.ID, len(b.Files), len(b.MailIDs)))
 	a.emitIntake(intakeBatchEventName, IntakeBatch{ID: b.ID, Files: append([]string(nil), b.Files...)})
 }
 
 // intakeLedgerFailed: mail đã đánh dấu đọc, file đã nằm trên đĩa nhưng không
-// ghi được sổ thì không dám chạy tự động (sập giữa chừng sẽ không ai biết) —
-// đưa cả lô vào chờ xử lý để không đơn nào bị nuốt im lặng.
+// cập nhật được sổ thì không dám chạy tự động (sập giữa chừng sẽ không ai
+// biết) — đưa cả lô vào chờ xử lý để không đơn nào bị nuốt im lặng.
 func (a *App) intakeLedgerFailed(b outlookintake.Batch, err error, now time.Time) {
 	msg := fmt.Sprintf("không ghi được sổ lô: %v", err)
 	a.setIntakeError(msg)
-	a.pendIntakeFiles(b.Files, msg+" — kiểm tra tay", now)
+	if a.pendIntakeFiles(b.Files, msg+" — kiểm tra tay", now) {
+		// Cố đóng lô để khôi phục lúc khởi động không chép lần nữa; sổ đang
+		// hỏng thì lỗi này là bình thường, cùng lắm có bản trùng ở chờ xử lý.
+		_ = a.intakeLedger.SetState(b.ID, outlookintake.StateDone)
+	}
 }
 
-// pendIntakeFiles chép file vào chờ xử lý với cùng một lý do và ghi log.
-func (a *App) pendIntakeFiles(files []string, reason string, now time.Time) {
+// pendIntakeFiles chép file vào chờ xử lý với cùng một lý do và ghi log;
+// trả false (và đặt LastError) khi chép lỗi.
+func (a *App) pendIntakeFiles(files []string, reason string, now time.Time) bool {
 	items := make([]outlookintake.PendingItem, 0, len(files))
 	for _, f := range files {
 		items = append(items, outlookintake.PendingItem{File: f, Reason: reason})
 	}
 	if _, err := outlookintake.CopyToPending(a.orderDir, items, now); err != nil {
-		a.intakeLog(fmt.Sprintf("❌ Chép %d file vào chờ xử lý lỗi (file gốc vẫn ở thư mục Outlook): %v", len(files), err))
-		return
+		msg := fmt.Sprintf("chép %d file vào chờ xử lý lỗi (file gốc vẫn ở thư mục Outlook): %v", len(files), err)
+		a.setIntakeError(msg)
+		a.intakeLog("❌ " + msg)
+		return false
 	}
 	a.intakeLog(fmt.Sprintf("⚠️ %d file đã chép vào chờ xử lý: %s", len(files), reason))
+	return true
 }
 
 // logIntakeSkipped ghi các mail Outlook bỏ qua (chỉ mailbox thật có), nhưng

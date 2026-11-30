@@ -81,6 +81,36 @@ func (l *Ledger) SetState(id, state string) error {
 	return fmt.Errorf("không có lô %q trong sổ", id)
 }
 
+// AppendFiles thêm file của một mail vào lô và ghi đĩa ngay — gọi trước khi
+// mail bị đánh dấu đọc để app tắt giữa lần quét vẫn không mất dấu file.
+func (l *Ledger) AppendFiles(id, mailID string, files []string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := range l.batches {
+		if l.batches[i].ID == id {
+			l.batches[i].MailIDs = append(l.batches[i].MailIDs, mailID)
+			l.batches[i].Files = append(l.batches[i].Files, files...)
+			return l.saveLocked()
+		}
+	}
+	return fmt.Errorf("không có lô %q trong sổ", id)
+}
+
+// SetFiles thay danh sách mail/file của lô bằng kết quả cuối của lần quét
+// (bỏ file đã bị xoá hoặc chưa rõ đã đọc), để khôi phục không chép thừa.
+func (l *Ledger) SetFiles(id string, mailIDs, files []string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := range l.batches {
+		if l.batches[i].ID == id {
+			l.batches[i].MailIDs = append([]string(nil), mailIDs...)
+			l.batches[i].Files = append([]string(nil), files...)
+			return l.saveLocked()
+		}
+	}
+	return fmt.Errorf("không có lô %q trong sổ", id)
+}
+
 // Stuck trả bản sao các lô chưa done (không chia sẻ slice với sổ).
 func (l *Ledger) Stuck() []Batch {
 	l.mu.Lock()

@@ -51,14 +51,22 @@ func removeAll(paths []string) {
 	}
 }
 
+// BatchID là mã lô Collect gán cho lần quét lúc now.
+func BatchID(now time.Time) string { return now.Format("20060102-150405") }
+
 // Collect lưu file hợp lệ của các mail chưa đọc vào orderDir/Outlook/<ngày>/
 // rồi đánh dấu đọc từng mail ngay sau khi file của mail đó đã lưu xong.
 // Lưu hoặc đánh dấu hỏng thì xoá file dở của mail đó và để mail chưa đọc,
 // lần sau thử lại mà không sinh file trùng; riêng MarkRead quá giờ thì giữ
 // file và báo ở Uncertain. error chỉ khi ListUnread lỗi.
-func Collect(mb Mailbox, orderDir string, now time.Time, valid func(name string) bool) (CollectResult, error) {
+//
+// onSaved (nil = bỏ qua) được gọi khi mọi file của một mail đã lưu xong và
+// TRƯỚC MarkRead, để người gọi ghi sổ trước khi mail thành "đã đọc": app tắt
+// giữa chừng thì sổ vẫn biết file nào đã tải. onSaved lỗi thì xử lý như lưu
+// hỏng — xoá file, để mail chưa đọc.
+func Collect(mb Mailbox, orderDir string, now time.Time, valid func(name string) bool, onSaved func(mailID string, files []string) error) (CollectResult, error) {
 	res := CollectResult{Batch: Batch{
-		ID:      now.Format("20060102-150405"),
+		ID:      BatchID(now),
 		Created: now,
 		State:   StateSaved,
 	}}
@@ -90,6 +98,13 @@ func Collect(mb Mailbox, orderDir string, now time.Time, valid func(name string)
 			removeAll(saved)
 			res.Errors = append(res.Errors, fmt.Sprintf("%s: lưu file đính kèm lỗi: %v", m.Subject, failure))
 			continue
+		}
+		if onSaved != nil && len(saved) > 0 {
+			if err := onSaved(m.EntryID, saved); err != nil {
+				removeAll(saved)
+				res.Errors = append(res.Errors, fmt.Sprintf("%s: ghi sổ lô lỗi, để mail chưa đọc: %v", m.Subject, err))
+				continue
+			}
 		}
 		if err := mb.MarkRead(m.EntryID); err != nil {
 			if errors.Is(err, ErrMailboxTimeout) {
