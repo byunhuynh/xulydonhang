@@ -1,5 +1,5 @@
 import type { OrderRow } from '../types'
-import { TMDT_SOURCE_PREFIX } from './zaloMessage'
+import { TMDT_SOURCE_PREFIX } from './zaloMessage.ts'
 
 // groupKeyFor quyết định đơn vị "1 tin Zalo" của 1 dòng: PO cho mọi
 // vendor khác (không đổi), nhưng sourceId (định danh file PDF, khớp

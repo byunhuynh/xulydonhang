@@ -2,14 +2,7 @@ import { useState } from 'react'
 import { FaPaperPlane, FaSpinner } from 'react-icons/fa6'
 import { useAppStore } from '../store/appStore'
 import { SendZaloMessages } from '../../wailsjs/go/main/App'
-import {
-  buildZaloMessageForPO,
-  buildZaloMessageForJITFile,
-  buildZaloMessageForTMDTShop,
-  buildPriceBasisForPO,
-  tmdtShopFromGroupKey,
-} from '../lib/zaloMessage'
-import { groupKeyFor } from '../lib/zaloGrouping'
+import { buildZaloJobs } from '../lib/zaloJobs'
 
 // Nút gửi Zalo nằm RIÊNG trong thanh "Đã chọn N đơn" của bảng kết quả.
 // Trước đây nó thế chỗ nút XỬ LÝ ĐƠN HÀNG ngay khi có đơn được tick:
@@ -26,54 +19,12 @@ export function ZaloSendButton() {
   // gửi thật, bấm đúp là khách nhận hai tin.
   const [sending, setSending] = useState(false)
 
-  // groupKeyFor (lib/zaloGrouping.ts) quyết định po hay sourceId là khoá
-  // nhóm tuỳ vendor - PHẢI dùng chung định nghĩa với ResultTable.tsx để
-  // dòng người dùng tick chọn và dòng thực sự đưa vào job gửi khớp nhau.
-  function rowsForGroupKey(key: string): number[] {
-    return rows.reduce<number[]>((acc, row, idx) => {
-      if (groupKeyFor(row) === key) acc.push(idx)
-      return acc
-    }, [])
-  }
-
   async function handleSendZalo() {
-    const jobs = [...selectedPOs].map((key) => {
-      const indices = rowsForGroupKey(key)
-      const groupRows = indices.map((idx) => rows[idx])
-      const isJIT = groupRows[0]?.system === 'JIT-CHOICE'
-      // Nhóm TMĐT gom theo shop: key thô là "tmdt|{shop}".
-      const tmdtShop = tmdtShopFromGroupKey(key)
-      // Đúng mốc giờ đã được đóng dấu lúc dòng đầu tiên của nhóm này xuất
-      // hiện trên bảng - CÙNG giá trị OrderContentModal dùng cho bản xem
-      // trước (nó cũng lấy theo dòng đầu của nhóm). Không được tính
-      // new Date() mới ở đây: tin khách nhận sẽ lệch giờ so với tin người
-      // dùng vừa duyệt, và dòng "Xử lý lúc" sẽ thành giờ GỬI chứ không
-      // phải giờ xử lý.
-      const processedAt = receivedAt[indices[0]] ?? ''
-      const message = tmdtShop
-        ? buildZaloMessageForTMDTShop(groupRows, processedAt)
-        : isJIT
-        ? buildZaloMessageForJITFile(
-            groupRows,
-            // Buổi giao THEO GIÁ TRỊ NGƯỜI DÙNG ĐANG CHỌN, không phải giá
-            // trị lúc xử lý PDF (xem buildZaloMessageForJITFile's doc).
-            jitPeriodState.periodBySource[key] ?? groupRows[0]?.jitPeriod ?? '',
-            processedAt,
-          )
-        : buildZaloMessageForPO(groupRows, processedAt, buildPriceBasisForPO(rows, indices, resolvedChoice))
-      return {
-        po: key,
-        system: groupRows[0]?.system ?? '',
-        // 2 ký tự đầu của mã khách hàng là miền (MN/MB) - cần để Go ghép
-        // đúng key Cài đặt > Zalo (vd "MNBIGC"), vì system một mình
-        // không phân biệt miền (xem zalosend.ResolveContact).
-        customerCode: groupRows[0]?.maKhachHang ?? '',
-        message,
-        // po ở trên giờ là sourceId (hash) cho JIT, không đọc được - gửi
-        // kèm tên file PDF để log Go hiện thứ có ý nghĩa thay vì hash
-        // (xem ZaloJob.DisplayLabel, app.go).
-        displayLabel: tmdtShop || (isJIT ? (groupRows[0]?.fileName ?? '') : ''),
-      }
+    // Dựng job ở lib/zaloJobs.ts để chuỗi tự động nhận Outlook dùng chung.
+    const jobs = buildZaloJobs(rows, [...selectedPOs], {
+      resolvedChoice,
+      receivedAt,
+      jitPeriodBySource: jitPeriodState.periodBySource,
     })
     appendLog(`📨 Bắt đầu gửi ${jobs.length} tin Zalo...`)
     setSending(true)
