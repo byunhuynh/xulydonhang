@@ -55,6 +55,7 @@ type intakeState struct {
 	inFlightID    string          // lô đang chạy; FinishIntakeBatch chỉ nhận đúng lô này
 	lastErrors    map[string]bool // res.Errors của lần quét trước, để mail hỏng mãi không log lặp
 	recoveryNote  string          // tóm tắt khôi phục chép vào chờ xử lý, hiện khi không có lỗi khác
+	lastSyncErr   string          // lỗi Gửi/Nhận lần trước, để không log lặp mỗi chu kỳ
 }
 
 func intakeEnabled(cfg map[string]string) bool {
@@ -408,6 +409,8 @@ func (a *App) intakeTick() {
 	// Đóng sau mỗi tick: Outlook có thể bị tắt giữa hai lần quét.
 	defer closeMailbox()
 
+	a.intakeSendReceive(mb)
+
 	// Ghi sổ dần theo từng mail, TRƯỚC khi mail bị đánh dấu đọc: app tắt hay
 	// sập giữa lần quét thì khôi phục lúc khởi động vẫn thấy file đã tải.
 	// Lô chỉ được thêm vào sổ khi có mail đầu tiên có file, để lần quét rỗng
@@ -477,6 +480,40 @@ func (a *App) intakeTick() {
 	a.intakeInFlight.Store(true)
 	a.intakeLog(fmt.Sprintf("📥 Outlook: lô %s có %d file từ %d mail", b.ID, len(b.Files), len(b.MailIDs)))
 	a.emitIntake(intakeBatchEventName, IntakeBatch{ID: b.ID, Files: append([]string(nil), b.Files...)})
+}
+
+// intakeSyncWait: thời gian chờ sau khi kích Gửi/Nhận. Outlook tải mail nền;
+// mail tải chưa xong lúc này thì lượt quét sau sẽ lấy, không mất.
+const intakeSyncWait = 20 * time.Second
+
+// intakeSendReceive kích Outlook Gửi/Nhận rồi chờ, vì tài khoản POP3/IMAP
+// không tự tải mail nếu không ai mở Outlook bấm Send/Receive. Lỗi chỉ ghi
+// log (một lần cho mỗi nội dung lỗi) rồi vẫn đọc hộp thư như cũ.
+func (a *App) intakeSendReceive(mb outlookintake.Mailbox) {
+	sr, ok := mb.(interface{ SendReceive() error })
+	if !ok {
+		return
+	}
+	err := sr.SendReceive()
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	a.intakeMu.Lock()
+	changed := msg != a.intake.lastSyncErr
+	a.intake.lastSyncErr = msg
+	a.intakeMu.Unlock()
+	if err != nil {
+		if changed {
+			a.intakeLog("⚠️ Không kích được Gửi/Nhận của Outlook (vẫn đọc mail đã có): " + msg)
+		}
+		return
+	}
+	sleep := a.intakeSleep
+	if sleep == nil {
+		sleep = time.Sleep
+	}
+	sleep(intakeSyncWait)
 }
 
 // intakeLedgerFailed: mail đã đánh dấu đọc, file đã nằm trên đĩa nhưng không

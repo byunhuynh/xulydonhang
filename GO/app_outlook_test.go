@@ -107,6 +107,55 @@ func onePDFMail(id string) outlookintake.Mail {
 	}
 }
 
+// syncingMailbox giả lập COMMailbox có SendReceive; ghi thứ tự lời gọi.
+type syncingMailbox struct {
+	fakeIntakeMailbox
+	calls   *[]string
+	syncErr error
+}
+
+func (s *syncingMailbox) SendReceive() error {
+	*s.calls = append(*s.calls, "sync")
+	return s.syncErr
+}
+func (s *syncingMailbox) ListUnread() ([]outlookintake.Mail, error) {
+	*s.calls = append(*s.calls, "list")
+	return s.fakeIntakeMailbox.ListUnread()
+}
+
+func TestIntakeTick_SendReceiveThenWaitBeforeListing(t *testing.T) {
+	h := newIntakeHarness(t, enabledOutlook())
+	var calls []string
+	h.mailbox = &syncingMailbox{calls: &calls}
+	h.app.intakeSleep = func(d time.Duration) { calls = append(calls, "wait "+d.String()) }
+	h.app.intakeTick()
+	want := []string{"sync", "wait 20s", "list"}
+	if strings.Join(calls, ",") != strings.Join(want, ",") {
+		t.Fatalf("calls = %v, want %v", calls, want)
+	}
+}
+
+func TestIntakeTick_SendReceiveErrorStillListsAndLogsOnce(t *testing.T) {
+	h := newIntakeHarness(t, enabledOutlook())
+	var calls []string
+	h.mailbox = &syncingMailbox{calls: &calls, syncErr: errors.New("boom")}
+	h.app.intakeSleep = func(time.Duration) { calls = append(calls, "wait") }
+	h.app.intakeTick()
+	h.app.intakeTick()
+	if strings.Join(calls, ",") != "sync,list,sync,list" {
+		t.Fatalf("calls = %v (lỗi Gửi/Nhận thì không chờ, vẫn đọc hộp thư)", calls)
+	}
+	n := 0
+	for _, l := range h.logs() {
+		if strings.Contains(l, "Gửi/Nhận") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("log lỗi Gửi/Nhận %d lần, want 1: %v", n, h.logs())
+	}
+}
+
 func TestIntakeTick_OpensConfiguredAccount(t *testing.T) {
 	h := newIntakeHarness(t, map[string]string{"enabled": "true", "account": "  donhang@example.com "})
 	h.app.intakeTick()

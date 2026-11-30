@@ -130,6 +130,7 @@ type App struct {
 	intakeReady      atomic.Bool
 	intakeInFlight   atomic.Bool
 	intakeNow        func() time.Time
+	intakeSleep      func(time.Duration) // chờ Outlook Gửi/Nhận xong; test thay để khỏi chờ thật
 	intakeWake       chan struct{}
 	intakeCancel     context.CancelFunc
 	intakeMu         sync.Mutex

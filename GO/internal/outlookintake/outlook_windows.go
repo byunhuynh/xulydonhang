@@ -203,6 +203,42 @@ func (m *COMMailbox) SelectAccount(want string) error {
 	})
 }
 
+// SendReceive kích "Gửi/Nhận tất cả" của Outlook. Tài khoản POP3/IMAP chỉ
+// tải mail về khi Outlook đồng bộ — nếu không gọi, app chỉ thấy mail khi có
+// người mở Outlook bấm Send/Receive. Lệnh chạy NỀN trong Outlook (trả về
+// ngay), người gọi tự chờ một lúc trước khi đọc hộp thư.
+func (m *COMMailbox) SendReceive() error {
+	return m.do(func() error {
+		err := callVoid(m.ns, "SendAndReceive", false)
+		if err == nil {
+			return nil
+		}
+		// Outlook cũ không có Namespace.SendAndReceive: chạy từng nhóm
+		// Send/Receive trong SyncObjects.
+		syncs, err2 := getDisp(m.ns, "SyncObjects")
+		if err2 != nil {
+			return fmt.Errorf("outlook: SendAndReceive: %v; SyncObjects: %w", err, err2)
+		}
+		defer syncs.Release()
+		n, err2 := getInt(syncs, "Count")
+		if err2 != nil {
+			return fmt.Errorf("outlook: SyncObjects.Count: %w", err2)
+		}
+		for i := 1; i <= n; i++ {
+			so, err2 := callDisp(syncs, "Item", i)
+			if err2 != nil {
+				return fmt.Errorf("outlook: SyncObjects.Item(%d): %w", i, err2)
+			}
+			err2 = callVoid(so, "Start")
+			so.Release()
+			if err2 != nil {
+				return fmt.Errorf("outlook: SyncObject.Start: %w", err2)
+			}
+		}
+		return nil
+	})
+}
+
 // inbox lấy Hộp thư đến của tài khoản đã chọn, hoặc mặc định. Chạy trên
 // goroutine COM; người gọi Release.
 func (m *COMMailbox) inbox() (*ole.IDispatch, error) {
