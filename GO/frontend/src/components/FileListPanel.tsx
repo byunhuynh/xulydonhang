@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { FaArrowsRotate, FaFolderOpen, FaMagnifyingGlass, FaXmark, FaTrash, FaUpRightAndDownLeftFromCenter, FaDownLeftAndUpRightToCenter } from 'react-icons/fa6'
 import { useAppStore } from '../store/appStore'
-import { SelectFiles, ScanOrderFolder } from '../../wailsjs/go/main/App'
+import { SelectFiles, ScanOrderFolder, ListPendingFiles } from '../../wailsjs/go/main/App'
 import { SectionHeader } from './SectionHeader'
 
 function fileKind(path: string): string {
@@ -96,6 +96,18 @@ export function FileListPanel({
     reload()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Thay danh sách bằng file trong thư mục "chờ xử lý", giống quét thư mục.
+  async function openPending() {
+    try {
+      const found = (await ListPendingFiles()) ?? []
+      setFiles(found)
+      setSelected(new Set())
+      appendLog(`Đã mở ${found.length} file từ thư mục chờ xử lý.`)
+    } catch (err) {
+      appendLog(`❌ Lỗi mở chờ xử lý: ${String(err)}`)
+    }
+  }
 
   async function pickFiles() {
     try {
@@ -256,7 +268,14 @@ export function FileListPanel({
           )
         })}
       </ul>
-      <div className="mt-2">
+      <div className="mt-2 flex flex-col gap-1.5">
+        <button
+          onClick={openPending}
+          disabled={isProcessing}
+          className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent hover:text-accent disabled:opacity-40"
+        >
+          <FaFolderOpen size={11} /> Mở chờ xử lý
+        </button>
         <button
           onClick={pickFiles}
           disabled={isProcessing}

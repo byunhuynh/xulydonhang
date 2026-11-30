@@ -1,12 +1,13 @@
 // GO/frontend/src/components/SettingsModal.tsx
 import { useEffect, useRef, useState } from 'react'
 import { FaXmark } from 'react-icons/fa6'
-import { GetAppSettings, SaveAppSettings } from '../../wailsjs/go/main/App'
+import { CheckOutlookNow, GetAppSettings, SaveAppSettings } from '../../wailsjs/go/main/App'
 import { useAppStore } from '../store/appStore'
 import type { AppSettings } from '../types'
 import { KeyValueEditor } from './KeyValueEditor'
 import { MisaRoutingEditor } from './MisaRoutingEditor'
 import { WarehouseEditor } from './WarehouseEditor'
+import { OutlookSettings } from './OutlookSettings'
 import { useModalEntrance } from '../lib/useModalEntrance'
 import type { SettingsTab } from '../lib/settingsTabs'
 
@@ -51,6 +52,9 @@ export function SettingsModal({ onClose, initialTab }: SettingsModalProps) {
     try {
       await SaveAppSettings(settings)
       setSaved(true)
+      // Quét ngay để băng trạng thái phản ánh cài đặt mới; lỗi quét không
+      // làm hỏng việc lưu.
+      CheckOutlookNow().catch((err) => appendLog(`❌ Lỗi kiểm tra Outlook: ${String(err)}`))
     } catch (err) {
       appendLog(`❌ Lỗi lưu cấu hình: ${String(err)}`)
     }
@@ -64,13 +68,14 @@ export function SettingsModal({ onClose, initialTab }: SettingsModalProps) {
     { key: 'misa', label: 'MISA' },
     { key: 'misaRouting', label: 'MISA – Nhánh' },
     { key: 'warehouse', label: 'Kho' },
+    { key: 'outlook', label: 'Outlook' },
   ]
 
   return (
     <div ref={backdropRef} className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60" onClick={onClose}>
       <div
         ref={cardRef}
-        className="flex max-h-[80vh] w-[560px] flex-col rounded-xl border border-border bg-panel p-4"
+        className="flex max-h-[80vh] w-[680px] flex-col rounded-xl border border-border bg-panel p-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between">
@@ -85,7 +90,7 @@ export function SettingsModal({ onClose, initialTab }: SettingsModalProps) {
               key={t.key}
               type="button"
               onClick={() => setTab(t.key)}
-              className={`px-3 py-2 font-sans text-xs font-semibold transition-colors ${
+              className={`whitespace-nowrap px-3 py-2 font-sans text-xs font-semibold transition-colors ${
                 tab === t.key ? 'border-b-2 border-accent text-accent' : 'text-muted hover:text-ink'
               }`}
             >
@@ -161,6 +166,12 @@ export function SettingsModal({ onClose, initialTab }: SettingsModalProps) {
             <WarehouseEditor
               entries={settings.warehouse}
               onChange={(warehouse) => setSettings({ ...settings, warehouse })}
+            />
+          )}
+          {tab === 'outlook' && (
+            <OutlookSettings
+              entries={settings.outlook}
+              onChange={(outlook) => setSettings({ ...settings, outlook })}
             />
           )}
         </div>

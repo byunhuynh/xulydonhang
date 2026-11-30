@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { AutoIntakeBanner } from './AutoIntakeBanner'
 import { ControlPanel } from './ControlPanel'
 import { FileListPanel } from './FileListPanel'
 import { LogPanel } from './LogPanel'
@@ -15,6 +16,7 @@ export function ProcessTab() {
 
   return (
     <div className="flex h-full flex-col gap-4">
+      <AutoIntakeBanner />
       <div className="animate-rise [animation-delay:0ms]">
         <ControlPanel />
       </div>
