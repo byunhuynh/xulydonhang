@@ -1,0 +1,149 @@
+package outlookintake
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+type fakeMailbox struct {
+	mails      []Mail
+	content    map[string]string // entryID/index -> nội dung ghi ra
+	failSave   map[string]bool   // entryID/index
+	failMark   map[string]bool   // entryID
+	listErr    error
+	markedRead []string
+}
+
+func key(id string, idx int) string { return id + "/" + string(rune('0'+idx)) }
+
+func (f *fakeMailbox) ListUnread() ([]Mail, error) { return f.mails, f.listErr }
+
+// SaveAttachment ghi file thật tại dst để test đúng hành vi đặt tên/xoá.
+func (f *fakeMailbox) SaveAttachment(id string, idx int, dst string) error {
+	if err := os.WriteFile(dst, []byte(f.content[key(id, idx)]), 0o644); err != nil {
+		return err
+	}
+	if f.failSave[key(id, idx)] {
+		return errors.New("disk full")
+	}
+	return nil
+}
+
+func (f *fakeMailbox) MarkRead(id string) error {
+	if f.failMark[id] {
+		return errors.New("outlook busy")
+	}
+	f.markedRead = append(f.markedRead, id)
+	return nil
+}
+
+var collectNow = time.Date(2026, 11, 30, 9, 7, 3, 0, time.Local)
+
+func isPDF(n string) bool { return strings.HasSuffix(strings.ToLower(n), ".pdf") }
+
+func TestCollect_SavesValidAttachmentsAndMarksRead(t *testing.T) {
+	dir := t.TempDir()
+	fb := &fakeMailbox{
+		mails:   []Mail{{EntryID: "M1", Subject: "PO", Attachments: []Attachment{{1, "PO 123.pdf"}, {2, "logo.png"}}}},
+		content: map[string]string{"M1/1": "x"},
+	}
+	res, err := Collect(fb, dir, collectNow, isPDF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(dir, "Outlook", "2026-11-30", "090703_PO 123.pdf")
+	if _, err := os.Stat(want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(res.Batch.Files, []string{want}) || !reflect.DeepEqual(res.Batch.MailIDs, []string{"M1"}) {
+		t.Fatalf("batch = %+v", res.Batch)
+	}
+	if res.Batch.ID != "20261130-090703" || res.Batch.State != StateSaved {
+		t.Fatalf("batch = %+v", res.Batch)
+	}
+	if !reflect.DeepEqual(fb.markedRead, []string{"M1"}) {
+		t.Fatalf("markedRead = %v", fb.markedRead)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(want)); len(entries) != 1 {
+		t.Fatalf("logo.png không được lưu: %d file", len(entries))
+	}
+}
+
+func TestCollect_SameNameSameSecondDoesNotOverwrite(t *testing.T) {
+	dir := t.TempDir()
+	fb := &fakeMailbox{
+		mails: []Mail{
+			{EntryID: "M1", Attachments: []Attachment{{1, "don.pdf"}}},
+			{EntryID: "M2", Attachments: []Attachment{{1, "don.pdf"}}},
+		},
+		content: map[string]string{"M1/1": "một", "M2/1": "hai"},
+	}
+	res, _ := Collect(fb, dir, collectNow, isPDF)
+	if len(res.Batch.Files) != 2 || res.Batch.Files[0] == res.Batch.Files[1] {
+		t.Fatalf("files = %v", res.Batch.Files)
+	}
+	if filepath.Base(res.Batch.Files[0]) != "090703_don.pdf" || filepath.Base(res.Batch.Files[1]) != "090703_don_2.pdf" {
+		t.Fatalf("files = %v", res.Batch.Files)
+	}
+	for i, w := range []string{"một", "hai"} {
+		b, _ := os.ReadFile(res.Batch.Files[i])
+		if string(b) != w {
+			t.Fatalf("file %d = %q", i, b)
+		}
+	}
+}
+
+func TestCollect_SaveFailureLeavesMailUnreadAndRemovesPartialFiles(t *testing.T) {
+	dir := t.TempDir()
+	fb := &fakeMailbox{
+		mails:    []Mail{{EntryID: "M1", Subject: "Đơn A", Attachments: []Attachment{{1, "a.pdf"}, {2, "b.pdf"}}}},
+		content:  map[string]string{"M1/1": "a", "M1/2": "b"},
+		failSave: map[string]bool{"M1/2": true},
+	}
+	res, _ := Collect(fb, dir, collectNow, isPDF)
+	if len(fb.markedRead) != 0 || len(res.Batch.Files) != 0 || len(res.Batch.MailIDs) != 0 {
+		t.Fatalf("res = %+v read = %v", res, fb.markedRead)
+	}
+	if len(res.Errors) != 1 || !strings.Contains(res.Errors[0], "Đơn A") || !strings.Contains(res.Errors[0], "disk full") {
+		t.Fatalf("errors = %v", res.Errors)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(dir, "Outlook", "2026-11-30")); len(entries) != 0 {
+		t.Fatalf("còn file dở: %v", entries)
+	}
+}
+
+func TestCollect_MarkReadFailureDropsFilesFromBatch(t *testing.T) {
+	dir := t.TempDir()
+	fb := &fakeMailbox{
+		mails:    []Mail{{EntryID: "M1", Subject: "Đơn B", Attachments: []Attachment{{1, "a.pdf"}}}},
+		content:  map[string]string{"M1/1": "a"},
+		failMark: map[string]bool{"M1": true},
+	}
+	res, _ := Collect(fb, dir, collectNow, isPDF)
+	if len(res.Batch.Files) != 0 || len(res.Errors) != 1 || !strings.Contains(res.Errors[0], "Đơn B") {
+		t.Fatalf("res = %+v", res)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(dir, "Outlook", "2026-11-30")); len(entries) != 0 {
+		t.Fatalf("file chưa bị xoá: %v", entries)
+	}
+}
+
+func TestCollect_NoValidAttachmentIsMarkedReadAndReported(t *testing.T) {
+	fb := &fakeMailbox{mails: []Mail{{EntryID: "M1", Attachments: []Attachment{{1, "logo.png"}}}}}
+	res, _ := Collect(fb, t.TempDir(), collectNow, isPDF)
+	if !reflect.DeepEqual(fb.markedRead, []string{"M1"}) || len(res.NoAttachment) != 1 || len(res.Batch.Files) != 0 {
+		t.Fatalf("res = %+v read = %v", res, fb.markedRead)
+	}
+}
+
+func TestCollect_ListErrorReturnsError(t *testing.T) {
+	fb := &fakeMailbox{listErr: errors.New("no outlook")}
+	if _, err := Collect(fb, t.TempDir(), collectNow, isPDF); err == nil {
+		t.Fatal("want error")
+	}
+}
