@@ -18,6 +18,10 @@ const (
 	olMail        = 43
 )
 
+// listUnreadBudget: ListUnread ngừng duyệt sau chừng này, phải nhỏ hơn
+// comCallTimeout để lần quét luôn xong thay vì quá giờ rồi kẹt "bận".
+const listUnreadBudget = 30 * time.Second
+
 // COMMailbox nói chuyện với Outlook bản cài máy qua COM.
 // COM theo mô hình STA: mọi lời gọi chạy trên một goroutine khoá luồng
 // (callWorker), có timeout để hộp thoại bảo mật không treo cả app.
@@ -139,7 +143,14 @@ func (m *COMMailbox) ListUnread() ([]Mail, error) {
 		if err != nil {
 			return fmt.Errorf("outlook: Items.Count: %w", err)
 		}
+		start := time.Now()
 		for i := 1; i <= n; i++ {
+			// Hộp thư tồn nhiều mail: dừng trước khi chạm comCallTimeout, trả phần
+			// đã đọc; mail còn lại vẫn chưa đọc nên lần quét sau sẽ lấy tiếp.
+			if time.Since(start) > listUnreadBudget {
+				skipped = append(skipped, fmt.Sprintf("dừng đọc sau %d/%d mail vì quá %v, phần còn lại để lần quét sau", i-1, n, listUnreadBudget))
+				break
+			}
 			mail, ok, skips := readMailAt(unread, i)
 			skipped = append(skipped, skips...)
 			if ok {
@@ -206,16 +217,17 @@ func readMailAt(items *ole.IDispatch, i int) (mail Mail, ok bool, skips []string
 	for j := 1; j <= n; j++ {
 		name, err := attachmentName(atts, j)
 		if err != nil {
-			// Đính kèm OLE/nhúng có thể không có FileName: chỉ bỏ đính kèm đó.
 			failed++
 			skips = append(skips, fmt.Sprintf("mail #%d: đính kèm #%d: %v", i, j, err))
 			continue
 		}
 		mail.Attachments = append(mail.Attachments, Attachment{Index: j, FileName: name})
 	}
-	if failed > 0 && len(mail.Attachments) == 0 {
-		// Mọi đính kèm đều lỗi: giữ mail chưa đọc thay vì coi là mail trơn.
-		return skip("đính kèm", fmt.Errorf("không đọc được đính kèm nào trong %d", n))
+	if failed > 0 {
+		// Dù chỉ một đính kèm lỗi cũng bỏ cả mail: trả phần đọc được thì Collect
+		// sẽ đánh dấu đọc và đính kèm lỗi bị nuốt im lặng. Mail giữ chưa đọc,
+		// hiện trong LastSkipped mỗi lần quét để người xử lý tay.
+		return skip("đính kèm", fmt.Errorf("%d/%d đính kèm không đọc được", failed, n))
 	}
 	return mail, true, skips
 }

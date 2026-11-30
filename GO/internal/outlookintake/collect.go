@@ -1,6 +1,7 @@
 package outlookintake
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,7 +13,11 @@ import (
 type CollectResult struct {
 	Batch        Batch    // Files rỗng = không có gì để chạy; State = StateSaved
 	NoAttachment []Mail   // đã đánh dấu đọc, chỉ để ghi log
-	Errors       []string // mỗi mail lỗi một dòng, mail đó KHÔNG đánh dấu đọc
+	Errors       []string // mỗi mail lỗi một dòng; mail đó không (hoặc chưa chắc) được đánh dấu đọc
+	// Uncertain: đường dẫn tuyệt đối các file đã lưu của mail mà MarkRead quá
+	// giờ (ErrMailboxTimeout). Lời gọi COM có thể vẫn chạy xong và đánh dấu
+	// đọc, nên file được GIỮ trên đĩa nhưng không vào Batch.Files.
+	Uncertain []string
 }
 
 // safeName thay ký tự cấm của Windows để tên file luôn tạo được.
@@ -49,7 +54,8 @@ func removeAll(paths []string) {
 // Collect lưu file hợp lệ của các mail chưa đọc vào orderDir/Outlook/<ngày>/
 // rồi đánh dấu đọc từng mail ngay sau khi file của mail đó đã lưu xong.
 // Lưu hoặc đánh dấu hỏng thì xoá file dở của mail đó và để mail chưa đọc,
-// lần sau thử lại mà không sinh file trùng. error chỉ khi ListUnread lỗi.
+// lần sau thử lại mà không sinh file trùng; riêng MarkRead quá giờ thì giữ
+// file và báo ở Uncertain. error chỉ khi ListUnread lỗi.
 func Collect(mb Mailbox, orderDir string, now time.Time, valid func(name string) bool) (CollectResult, error) {
 	res := CollectResult{Batch: Batch{
 		ID:      now.Format("20060102-150405"),
@@ -86,6 +92,12 @@ func Collect(mb Mailbox, orderDir string, now time.Time, valid func(name string)
 			continue
 		}
 		if err := mb.MarkRead(m.EntryID); err != nil {
+			if errors.Is(err, ErrMailboxTimeout) {
+				// Không xoá: nếu mail rốt cuộc vẫn bị đánh dấu đọc thì file này là bản duy nhất.
+				res.Uncertain = append(res.Uncertain, saved...)
+				res.Errors = append(res.Errors, fmt.Sprintf("%s: đánh dấu đã đọc quá giờ, chưa rõ đã đọc chưa — giữ file để kiểm tra: %v", m.Subject, err))
+				continue
+			}
 			removeAll(saved)
 			res.Errors = append(res.Errors, fmt.Sprintf("%s: đánh dấu đã đọc lỗi: %v", m.Subject, err))
 			continue

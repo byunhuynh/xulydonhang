@@ -2,6 +2,7 @@ package outlookintake
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,6 +16,7 @@ type fakeMailbox struct {
 	content    map[string]string // entryID/index -> nội dung ghi ra
 	failSave   map[string]bool   // entryID/index
 	failMark   map[string]bool   // entryID
+	markErr    map[string]error  // entryID -> lỗi MarkRead cụ thể
 	listErr    error
 	markedRead []string
 }
@@ -35,6 +37,9 @@ func (f *fakeMailbox) SaveAttachment(id string, idx int, dst string) error {
 }
 
 func (f *fakeMailbox) MarkRead(id string) error {
+	if err := f.markErr[id]; err != nil {
+		return err
+	}
 	if f.failMark[id] {
 		return errors.New("outlook busy")
 	}
@@ -130,6 +135,34 @@ func TestCollect_MarkReadFailureDropsFilesFromBatch(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(filepath.Join(dir, "Outlook", "2026-11-30")); len(entries) != 0 {
 		t.Fatalf("file chưa bị xoá: %v", entries)
+	}
+}
+
+// MarkRead quá giờ: lời gọi COM có thể vẫn chạy xong và đánh dấu đọc, nên
+// không được xoá file (xoá là mất đơn); để riêng ở Uncertain cho người xem.
+func TestCollect_MarkReadTimeoutKeepsFilesAsUncertain(t *testing.T) {
+	dir := t.TempDir()
+	fb := &fakeMailbox{
+		mails:   []Mail{{EntryID: "M1", Subject: "Đơn C", Attachments: []Attachment{{1, "a.pdf"}}}},
+		content: map[string]string{"M1/1": "a"},
+		markErr: map[string]error{"M1": fmt.Errorf("MarkRead: %w", ErrMailboxTimeout)},
+	}
+	res, err := Collect(fb, dir, collectNow, isPDF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(dir, "Outlook", "2026-11-30", "090703_a.pdf")
+	if _, err := os.Stat(want); err != nil {
+		t.Fatalf("file phải còn trên đĩa: %v", err)
+	}
+	if !reflect.DeepEqual(res.Uncertain, []string{want}) {
+		t.Fatalf("uncertain = %v", res.Uncertain)
+	}
+	if len(res.Batch.Files) != 0 || len(res.Batch.MailIDs) != 0 || len(fb.markedRead) != 0 || len(res.NoAttachment) != 0 {
+		t.Fatalf("res = %+v read = %v", res, fb.markedRead)
+	}
+	if len(res.Errors) != 1 || !strings.Contains(res.Errors[0], "Đơn C") {
+		t.Fatalf("errors = %v", res.Errors)
 	}
 }
 
