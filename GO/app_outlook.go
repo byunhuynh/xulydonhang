@@ -33,6 +33,7 @@ type IntakeStatus struct {
 	LastCheck       string `json:"lastCheck"` // "15:04:05", rỗng = chưa quét
 	LastError       string `json:"lastError"`
 	InFlight        bool   `json:"inFlight"`
+	Account         string `json:"account"` // tài khoản Outlook đã chọn, rỗng = chưa chọn
 }
 
 // IntakeBatch là một lô file vừa tải từ Outlook, frontend chạy chuỗi xử lý
@@ -58,6 +59,13 @@ type intakeState struct {
 
 func intakeEnabled(cfg map[string]string) bool {
 	return strings.TrimSpace(cfg["enabled"]) == "true"
+}
+
+// intakeAccount: khoá "account" = địa chỉ mail (hoặc tên hiển thị) của tài
+// khoản Outlook nhận đơn; rỗng thì chỉ chạy được khi Outlook có đúng một
+// tài khoản (xem outlookintake.ChooseAccount).
+func intakeAccount(cfg map[string]string) string {
+	return strings.TrimSpace(cfg["account"])
 }
 
 // intakeIntervalMinutes: thiếu hoặc không phải số thì 5; nhỏ hơn 1 thì 1 để
@@ -109,6 +117,7 @@ func (a *App) OutlookIntakeStatus() IntakeStatus {
 		LastCheck:       a.intake.lastCheck,
 		LastError:       a.intake.lastError,
 		InFlight:        a.intakeInFlight.Load(),
+		Account:         intakeAccount(cfg),
 	}
 	// Log khôi phục phát lúc khởi động, trước khi frontend kịp nghe — giữ
 	// tóm tắt trong trạng thái (frontend đọc lúc mount) để người dùng biết
@@ -163,6 +172,36 @@ func (a *App) CheckOutlookNow() {
 	case a.intakeWake <- struct{}{}:
 	default: // đã có tín hiệu chờ, gộp lại
 	}
+}
+
+// SetOutlookIntakeEnabled là công tắc nhanh trên màn hình chính: chỉ đổi khoá
+// "enabled", giữ nguyên chu kỳ/tài khoản, lưu qua SaveAppSettings (đánh thức
+// vòng lặp) rồi phát trạng thái ngay để công tắc phản hồi tức thì.
+func (a *App) SetOutlookIntakeEnabled(enabled bool) error {
+	s, err := a.appSettingsStore.Load(resolveRepoFile("settings.ini"))
+	if err != nil {
+		return err
+	}
+	outlook := make(map[string]string, len(s.Outlook)+1)
+	for k, v := range s.Outlook {
+		outlook[k] = v
+	}
+	outlook["enabled"] = strconv.FormatBool(enabled)
+	s.Outlook = outlook
+	if err := a.SaveAppSettings(s); err != nil {
+		return err
+	}
+	a.publishIntakeStatus()
+	return nil
+}
+
+// ListOutlookAccounts liệt kê tài khoản đăng nhập trong Outlook cho ô chọn
+// trong Cài đặt › Outlook.
+func (a *App) ListOutlookAccounts() ([]outlookintake.Account, error) {
+	if a.accountLister == nil {
+		return nil, errOutlookUnsupported
+	}
+	return a.accountLister()
 }
 
 // SetIntakeReady do frontend báo: chỉ chạy tự động khi bảng không giữ lô tay,
@@ -361,7 +400,7 @@ func (a *App) intakeTick() {
 	}
 
 	now := a.intakeTime()
-	mb, closeMailbox, err := a.mailboxOpener()
+	mb, closeMailbox, err := a.mailboxOpener(intakeAccount(cfg))
 	if err != nil {
 		a.setIntakeCheck(now, fmt.Errorf("mở Outlook lỗi: %w", err))
 		return

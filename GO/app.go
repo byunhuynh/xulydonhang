@@ -121,8 +121,10 @@ type App struct {
 	misaSessionPath string
 
 	// Tự động nhận đơn Outlook (xem app_outlook.go). mailboxOpener mở
-	// Outlook cho MỘT tick rồi đóng; test thay bằng hộp thư giả.
-	mailboxOpener    func() (outlookintake.Mailbox, func(), error)
+	// Outlook cho MỘT tick (đọc đúng tài khoản đã chọn) rồi đóng; test thay
+	// bằng hộp thư giả. accountLister phục vụ ô chọn tài khoản trong Cài đặt.
+	mailboxOpener    func(account string) (outlookintake.Mailbox, func(), error)
+	accountLister    func() ([]outlookintake.Account, error)
 	intakeLedger     *outlookintake.Ledger
 	intakeLedgerPath string
 	intakeReady      atomic.Bool
@@ -267,6 +269,7 @@ func NewApp() (*App, error) {
 		// trên). Chỉ mở sổ ở startup (cần emitter để báo lỗi); NewApp
 		// không chạm Outlook.
 		mailboxOpener:    openOutlookMailbox,
+		accountLister:    listOutlookAccounts,
 		intakeLedgerPath: filepath.Join(filepath.Dir(appSettingsPath), intakeLedgerFileName),
 		intakeNow:        time.Now,
 		intakeWake:       make(chan struct{}, 1),

@@ -34,6 +34,10 @@ export function InspectTMDTFiles(arg1) {
   return window['go']['main']['App']['InspectTMDTFiles'](arg1);
 }
 
+export function ListOutlookAccounts() {
+  return window['go']['main']['App']['ListOutlookAccounts']();
+}
+
 export function ListPendingFiles() {
   return window['go']['main']['App']['ListPendingFiles']();
 }
@@ -88,6 +92,10 @@ export function SendZaloMessages(arg1) {
 
 export function SetIntakeReady(arg1) {
   return window['go']['main']['App']['SetIntakeReady'](arg1);
+}
+
+export function SetOutlookIntakeEnabled(arg1) {
+  return window['go']['main']['App']['SetOutlookIntakeEnabled'](arg1);
 }
 
 export function UpdateJITPeriod(arg1, arg2, arg3, arg4) {

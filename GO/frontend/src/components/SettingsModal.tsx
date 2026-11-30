@@ -84,13 +84,15 @@ export function SettingsModal({ onClose, initialTab }: SettingsModalProps) {
             <FaXmark size={16} />
           </button>
         </div>
-        <div className="mb-3 flex gap-1 border-b border-border">
+        {/* flex-wrap: font thật của WebView rộng hơn dự tính nên 8 tab không
+            vừa một hàng — cho xuống dòng thay vì tràn ra ngoài khung. */}
+        <div className="mb-3 flex flex-wrap gap-x-0.5 border-b border-border">
           {tabs.map((t) => (
             <button
               key={t.key}
               type="button"
               onClick={() => setTab(t.key)}
-              className={`whitespace-nowrap px-3 py-2 font-sans text-xs font-semibold transition-colors ${
+              className={`whitespace-nowrap px-2.5 py-2 font-sans text-xs font-semibold transition-colors ${
                 tab === t.key ? 'border-b-2 border-accent text-accent' : 'text-muted hover:text-ink'
               }`}
             >

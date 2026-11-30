@@ -34,6 +34,10 @@ type COMMailbox struct {
 	// Chỉ được chạm từ goroutine COM.
 	app *ole.IDispatch
 	ns  *ole.IDispatch
+	// store/storeID: kho mail của tài khoản đã chọn (SelectAccount); nil thì
+	// dùng hộp thư mặc định của Outlook.
+	store   *ole.IDispatch
+	storeID string
 }
 
 // OpenOutlook gắn vào Outlook đang chạy; chưa chạy thì khởi động nó.
@@ -92,6 +96,10 @@ func (m *COMMailbox) attach() error {
 }
 
 func (m *COMMailbox) releaseApp() {
+	if m.store != nil {
+		m.store.Release()
+		m.store = nil
+	}
 	if m.ns != nil {
 		m.ns.Release()
 		m.ns = nil
@@ -108,6 +116,110 @@ func (m *COMMailbox) do(f func() error) error { return m.w.do(f) }
 // lời gọi còn kẹt trong Outlook thì chờ có giới hạn rồi trả lỗi, không treo.
 func (m *COMMailbox) Close() error { return m.w.close() }
 
+// Accounts liệt kê các tài khoản đang đăng nhập trong Outlook.
+func (m *COMMailbox) Accounts() ([]Account, error) {
+	var out []Account
+	err := m.do(func() error {
+		accs, err := m.readAccounts()
+		out = accs
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// readAccounts chạy trên goroutine COM. Thứ tự giữ đúng Session.Accounts để
+// SelectAccount lấy lại được bằng chỉ số.
+func (m *COMMailbox) readAccounts() ([]Account, error) {
+	accs, err := getDisp(m.ns, "Accounts")
+	if err != nil {
+		return nil, fmt.Errorf("outlook: Session.Accounts: %w", err)
+	}
+	defer accs.Release()
+	n, err := getInt(accs, "Count")
+	if err != nil {
+		return nil, fmt.Errorf("outlook: Accounts.Count: %w", err)
+	}
+	out := make([]Account, 0, n)
+	for i := 1; i <= n; i++ {
+		acc, err := callDisp(accs, "Item", i)
+		if err != nil {
+			return nil, fmt.Errorf("outlook: Accounts.Item(%d): %w", i, err)
+		}
+		var a Account
+		a.Name, err = getString(acc, "DisplayName")
+		if err == nil {
+			// SmtpAddress có thể rỗng/lỗi với vài loại tài khoản: vẫn nhận
+			// được qua tên hiển thị.
+			a.Email, _ = getString(acc, "SmtpAddress")
+		}
+		acc.Release()
+		if err != nil {
+			return nil, fmt.Errorf("outlook: Account(%d).DisplayName: %w", i, err)
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+// SelectAccount chọn tài khoản mà ListUnread/SaveAttachment/MarkRead làm việc
+// (xem ChooseAccount cho luật khi chưa chọn hoặc không tìm thấy).
+func (m *COMMailbox) SelectAccount(want string) error {
+	return m.do(func() error {
+		accounts, err := m.readAccounts()
+		if err != nil {
+			return err
+		}
+		idx, err := ChooseAccount(accounts, want)
+		if err != nil || idx < 0 {
+			return err
+		}
+		accs, err := getDisp(m.ns, "Accounts")
+		if err != nil {
+			return fmt.Errorf("outlook: Session.Accounts: %w", err)
+		}
+		defer accs.Release()
+		acc, err := callDisp(accs, "Item", idx+1)
+		if err != nil {
+			return fmt.Errorf("outlook: Accounts.Item(%d): %w", idx+1, err)
+		}
+		defer acc.Release()
+		store, err := getDisp(acc, "DeliveryStore")
+		if err != nil {
+			return fmt.Errorf("outlook: tài khoản %s: DeliveryStore: %w", accounts[idx].Key(), err)
+		}
+		storeID, err := getString(store, "StoreID")
+		if err != nil {
+			store.Release()
+			return fmt.Errorf("outlook: tài khoản %s: StoreID: %w", accounts[idx].Key(), err)
+		}
+		if m.store != nil {
+			m.store.Release()
+		}
+		m.store, m.storeID = store, storeID
+		return nil
+	})
+}
+
+// inbox lấy Hộp thư đến của tài khoản đã chọn, hoặc mặc định. Chạy trên
+// goroutine COM; người gọi Release.
+func (m *COMMailbox) inbox() (*ole.IDispatch, error) {
+	if m.store != nil {
+		return callDisp(m.store, "GetDefaultFolder", olFolderInbox)
+	}
+	return callDisp(m.ns, "GetDefaultFolder", olFolderInbox)
+}
+
+// itemByID mở mail theo EntryID trong đúng kho của tài khoản đã chọn.
+func (m *COMMailbox) itemByID(entryID string) (*ole.IDispatch, error) {
+	if m.storeID != "" {
+		return callDisp(m.ns, "GetItemFromID", entryID, m.storeID)
+	}
+	return callDisp(m.ns, "GetItemFromID", entryID)
+}
+
 // LastSkipped trả mô tả các mail/đính kèm bị bỏ qua ở lần ListUnread thành
 // công gần nhất, để người gọi ghi log. Mail bị bỏ vẫn chưa đọc, lần sau thử lại.
 func (m *COMMailbox) LastSkipped() []string {
@@ -116,14 +228,15 @@ func (m *COMMailbox) LastSkipped() []string {
 	return append([]string(nil), m.lastSkipped...)
 }
 
-// ListUnread liệt kê mail chưa đọc trong Inbox mặc định. Chỉ lỗi cấp thư mục
+// ListUnread liệt kê mail chưa đọc trong Hộp thư đến của tài khoản đã chọn
+// (chưa SelectAccount thì hộp thư mặc định). Chỉ lỗi cấp thư mục
 // mới làm hỏng cả lần gọi; một mail đọc lỗi thì bỏ qua (ghi vào LastSkipped)
 // để một mail xấu không chặn tự động mãi mãi.
 func (m *COMMailbox) ListUnread() ([]Mail, error) {
 	var out []Mail
 	var skipped []string
 	err := m.do(func() error {
-		inbox, err := callDisp(m.ns, "GetDefaultFolder", olFolderInbox)
+		inbox, err := m.inbox()
 		if err != nil {
 			return fmt.Errorf("outlook: GetDefaultFolder: %w", err)
 		}
@@ -248,7 +361,7 @@ func attachmentName(atts *ole.IDispatch, j int) (string, error) {
 // SaveAttachment lưu đính kèm thứ index (1-based) của mail ra dst.
 func (m *COMMailbox) SaveAttachment(entryID string, index int, dst string) error {
 	return m.do(func() error {
-		item, err := callDisp(m.ns, "GetItemFromID", entryID)
+		item, err := m.itemByID(entryID)
 		if err != nil {
 			return fmt.Errorf("outlook: GetItemFromID: %w", err)
 		}
@@ -273,7 +386,7 @@ func (m *COMMailbox) SaveAttachment(entryID string, index int, dst string) error
 // MarkRead đặt UnRead=false rồi Save để Outlook ghi lại trạng thái.
 func (m *COMMailbox) MarkRead(entryID string) error {
 	return m.do(func() error {
-		item, err := callDisp(m.ns, "GetItemFromID", entryID)
+		item, err := m.itemByID(entryID)
 		if err != nil {
 			return fmt.Errorf("outlook: GetItemFromID: %w", err)
 		}

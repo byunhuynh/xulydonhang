@@ -20,6 +20,8 @@ export function InitializeApp():Promise<void>;
 
 export function InspectTMDTFiles(arg1:Array<string>):Promise<Array<string>>;
 
+export function ListOutlookAccounts():Promise<Array<outlookintake.Account>>;
+
 export function ListPendingFiles():Promise<Array<string>>;
 
 export function MisaResolveRoutes(arg1:Array<main.MisaRouteInput>):Promise<Array<main.MisaRouteInfo>>;
@@ -47,6 +49,8 @@ export function SelectFiles():Promise<Array<string>>;
 export function SendZaloMessages(arg1:Array<main.ZaloJob>):Promise<void>;
 
 export function SetIntakeReady(arg1:boolean):Promise<void>;
+
+export function SetOutlookIntakeEnabled(arg1:boolean):Promise<void>;
 
 export function UpdateJITPeriod(arg1:Array<number>,arg2:string,arg3:string,arg4:string):Promise<void>;
 

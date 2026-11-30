@@ -37,6 +37,7 @@ export namespace main {
 	    lastCheck: string;
 	    lastError: string;
 	    inFlight: boolean;
+	    account: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new IntakeStatus(source);
@@ -49,6 +50,7 @@ export namespace main {
 	        this.lastCheck = source["lastCheck"];
 	        this.lastError = source["lastError"];
 	        this.inFlight = source["inFlight"];
+	        this.account = source["account"];
 	    }
 	}
 	export class MisaPushJob {
@@ -206,6 +208,20 @@ export namespace main {
 
 export namespace outlookintake {
 	
+	export class Account {
+	    name: string;
+	    email: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Account(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.email = source["email"];
+	    }
+	}
 	export class PendingItem {
 	    file: string;
 	    po: string;

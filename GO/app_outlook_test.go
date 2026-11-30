@@ -42,6 +42,7 @@ type intakeHarness struct {
 	closes  int
 	mailbox outlookintake.Mailbox
 	openErr error
+	account string // tài khoản lần mở gần nhất
 }
 
 var intakeTestNow = time.Date(2026, 11, 30, 9, 15, 30, 0, time.Local)
@@ -66,8 +67,9 @@ func newIntakeHarness(t *testing.T, outlook map[string]string) *intakeHarness {
 		intakeNow:        func() time.Time { return intakeTestNow },
 		intakeWake:       make(chan struct{}, 1),
 	}
-	h.app.mailboxOpener = func() (outlookintake.Mailbox, func(), error) {
+	h.app.mailboxOpener = func(account string) (outlookintake.Mailbox, func(), error) {
 		h.opens++
+		h.account = account
 		if h.openErr != nil {
 			return nil, nil, h.openErr
 		}
@@ -102,6 +104,48 @@ func onePDFMail(id string) outlookintake.Mail {
 		EntryID:     id,
 		Subject:     "PO " + id,
 		Attachments: []outlookintake.Attachment{{Index: 1, FileName: "don.pdf"}},
+	}
+}
+
+func TestIntakeTick_OpensConfiguredAccount(t *testing.T) {
+	h := newIntakeHarness(t, map[string]string{"enabled": "true", "account": "  donhang@example.com "})
+	h.app.intakeTick()
+	if h.opens != 1 || h.account != "donhang@example.com" {
+		t.Fatalf("opens=%d account=%q, want 1 lần với donhang@example.com", h.opens, h.account)
+	}
+	if st := h.app.OutlookIntakeStatus(); st.Account != "donhang@example.com" {
+		t.Errorf("status.Account = %q", st.Account)
+	}
+}
+
+func TestSetOutlookIntakeEnabled_KeepsOtherKeysAndPublishes(t *testing.T) {
+	h := newIntakeHarness(t, map[string]string{"enabled": "false", "interval_minutes": "3", "account": "a@x.com"})
+	if err := h.app.SetOutlookIntakeEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	s, err := h.app.appSettingsStore.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"enabled": "true", "interval_minutes": "3", "account": "a@x.com"}
+	for k, v := range want {
+		if s.Outlook[k] != v {
+			t.Errorf("Outlook[%q] = %q, want %q", k, s.Outlook[k], v)
+		}
+	}
+	ev := h.events("intake:status")
+	if len(ev) == 0 || !ev[len(ev)-1].data[0].(IntakeStatus).Enabled {
+		t.Errorf("không phát intake:status enabled=true: %+v", ev)
+	}
+	if len(h.app.intakeWake) != 1 {
+		t.Errorf("không đánh thức vòng lặp")
+	}
+
+	if err := h.app.SetOutlookIntakeEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	if st := h.app.OutlookIntakeStatus(); st.Enabled {
+		t.Errorf("tắt rồi mà status vẫn enabled")
 	}
 }
 
