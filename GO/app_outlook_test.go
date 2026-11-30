@@ -156,6 +156,21 @@ func TestIntakeTick_SendReceiveErrorStillListsAndLogsOnce(t *testing.T) {
 	}
 }
 
+func TestBeforeClose_HidesToTrayOnlyWhenIntakeEnabled(t *testing.T) {
+	on := newIntakeHarness(t, enabledOutlook())
+	if !on.app.beforeClose(nil) {
+		t.Error("tự động bật: đóng cửa sổ phải bị chặn (thu xuống khay)")
+	}
+	on.app.trayQuitting.Store(true)
+	if on.app.beforeClose(nil) {
+		t.Error("đã chọn Thoát ở khay: phải cho thoát")
+	}
+	off := newIntakeHarness(t, map[string]string{"enabled": "false"})
+	if off.app.beforeClose(nil) {
+		t.Error("tự động tắt: đóng cửa sổ phải thoát như cũ")
+	}
+}
+
 func TestIntakeTick_OpensConfiguredAccount(t *testing.T) {
 	h := newIntakeHarness(t, map[string]string{"enabled": "true", "account": "  donhang@example.com "})
 	h.app.intakeTick()

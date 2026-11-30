@@ -16,6 +16,8 @@ export function FinishIntakeBatch(arg1:string,arg2:Array<outlookintake.PendingIt
 
 export function GetAppSettings():Promise<appsettings.Settings>;
 
+export function HideToTray():Promise<void>;
+
 export function InitializeApp():Promise<void>;
 
 export function InspectTMDTFiles(arg1:Array<string>):Promise<Array<string>>;

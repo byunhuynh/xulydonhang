@@ -1,9 +1,14 @@
 import { useEffect, useState } from 'react'
 import { FaXmark } from 'react-icons/fa6'
 import { Quit, WindowIsMaximised, WindowMinimise, WindowToggleMaximise } from '../../wailsjs/runtime/runtime'
+import { HideToTray } from '../../wailsjs/go/main/App'
+import { useAppStore } from '../store/appStore'
 
 export function TitleBar() {
   const [isMaximized, setIsMaximized] = useState(false)
+  // Tự động Outlook bật thì thu nhỏ/đóng chỉ đưa app xuống khay hệ thống để
+  // vẫn nhận đơn; thoát hẳn bằng menu chuột phải ở biểu tượng khay.
+  const toTray = useAppStore((s) => !!s.intakeStatus?.enabled)
 
   useEffect(() => {
     WindowIsMaximised().then(setIsMaximized)
@@ -23,8 +28,8 @@ export function TitleBar() {
       <div className="wails-no-drag ml-auto flex h-full items-stretch">
         <button
           type="button"
-          onClick={WindowMinimise}
-          title="Thu nhỏ"
+          onClick={() => (toTray ? void HideToTray() : WindowMinimise())}
+          title={toTray ? 'Thu xuống khay (vẫn tự nhận đơn Outlook)' : 'Thu nhỏ'}
           className="flex w-11 items-center justify-center text-muted transition-colors hover:bg-border hover:text-ink"
         >
           <div className="h-px w-2.5 bg-current" />
@@ -46,8 +51,8 @@ export function TitleBar() {
         </button>
         <button
           type="button"
-          onClick={Quit}
-          title="Đóng"
+          onClick={() => (toTray ? void HideToTray() : Quit())}
+          title={toTray ? 'Đóng xuống khay (vẫn tự nhận đơn Outlook) — thoát hẳn ở biểu tượng khay' : 'Đóng'}
           className="flex w-11 items-center justify-center text-muted transition-colors hover:bg-danger hover:text-ink"
         >
           <FaXmark size={13} />

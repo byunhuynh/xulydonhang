@@ -135,6 +135,12 @@ type App struct {
 	intakeCancel     context.CancelFunc
 	intakeMu         sync.Mutex
 	intake           intakeState
+
+	// Khay hệ thống (xem app_tray.go). trayQuitting bật khi người dùng chọn
+	// "Thoát" ở khay để beforeClose không thu cửa sổ xuống khay lần nữa.
+	trayMu       sync.Mutex
+	tray         *trayUI
+	trayQuitting atomic.Bool
 }
 
 // exeDir trả về thư mục chứa chính file .exe đang chạy.
@@ -355,6 +361,7 @@ func (a *App) startup(ctx context.Context) {
 	intakeCtx, cancel := context.WithCancel(ctx)
 	a.intakeCancel = cancel
 	a.startIntake(intakeCtx)
+	a.startTray()
 }
 
 // onSecondInstanceLaunch chay TRONG ban dang mo, khi nguoi dung mo app them
@@ -371,10 +378,7 @@ func (a *App) startup(ctx context.Context) {
 // dang can duoc danh thuc, nen truong hop do bo qua: cua so sap tu hien ra
 // bang duong khoi dong binh thuong roi.
 func (a *App) onSecondInstanceLaunch(options.SecondInstanceData) {
-	if a.ctx == nil {
-		return
-	}
-	runtime.WindowShow(a.ctx)
+	a.showWindow()
 }
 
 // runLockChecker periodically re-checks applock.Check and emits its
@@ -907,7 +911,12 @@ func (a *App) runZaloBatch(emitter Emitter, jobs []ZaloJob) {
 
 	ctx := context.Background()
 	emitter.Emit("zalo:log", "🔐 Đang kiểm tra đăng nhập Zalo...")
-	onQR := func(svgMarkup string) { emitter.Emit("zalo:qr", svgMarkup) }
+	onQR := func(svgMarkup string) {
+		// App có thể đang nằm dưới khay (tự động Outlook chạy nền): phải hiện
+		// cửa sổ ra thì người dùng mới thấy mã QR để quét.
+		a.showWindow()
+		emitter.Emit("zalo:qr", svgMarkup)
+	}
 	if err := a.zaloSender.EnsureLoggedIn(loginCtx, onQR); err != nil {
 		if loginCtx.Err() != nil {
 			emitter.Emit("zalo:log", "🚫 Đã huỷ đăng nhập Zalo.")
@@ -1021,6 +1030,8 @@ func (a *App) shutdown(ctx context.Context) {
 	if a.intakeCancel != nil {
 		a.intakeCancel()
 	}
+	// Gỡ biểu tượng khay, không thì nó còn treo cạnh đồng hồ tới khi rê chuột qua.
+	a.stopTray()
 	if a.zaloSender != nil {
 		_ = a.zaloSender.Close()
 	}

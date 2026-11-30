@@ -26,6 +26,10 @@ export function GetAppSettings() {
   return window['go']['main']['App']['GetAppSettings']();
 }
 
+export function HideToTray() {
+  return window['go']['main']['App']['HideToTray']();
+}
+
 export function InitializeApp() {
   return window['go']['main']['App']['InitializeApp']();
 }

@@ -400,6 +400,12 @@ func dedupSorted(rows []int) []int {
 // đẩy có thể đã hoặc chưa vào sổ, và lần mở sau không còn gì để biết.
 // Đóng modal Push MISA thì KHÔNG sao — goroutine vẫn chạy nốt.
 func (a *App) beforeClose(ctx context.Context) bool {
+	// Tự động Outlook đang bật: đóng cửa sổ (Alt+F4, đóng từ thanh tác vụ)
+	// chỉ thu xuống khay, app tiếp tục nhận đơn. Thoát hẳn qua menu khay.
+	if a.shouldHideToTray() {
+		a.HideToTray()
+		return true
+	}
 	if !a.pushing.Load() {
 		return false
 	}

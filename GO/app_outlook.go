@@ -56,6 +56,7 @@ type intakeState struct {
 	lastErrors    map[string]bool // res.Errors của lần quét trước, để mail hỏng mãi không log lặp
 	recoveryNote  string          // tóm tắt khôi phục chép vào chờ xử lý, hiện khi không có lỗi khác
 	lastSyncErr   string          // lỗi Gửi/Nhận lần trước, để không log lặp mỗi chu kỳ
+	trayHinted    bool            // đã báo một lần "app đang ở khay hệ thống"
 }
 
 func intakeEnabled(cfg map[string]string) bool {
@@ -142,6 +143,7 @@ func (a *App) publishIntakeStatus() {
 	a.intakeMu.Unlock()
 	if changed {
 		a.emitIntake(intakeStatusEventName, st)
+		a.traySetIntake(st.Enabled)
 	}
 }
 
