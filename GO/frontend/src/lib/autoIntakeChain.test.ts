@@ -6,6 +6,7 @@ import {
   fileByName,
   filesWithoutRows,
   fillMissingAsFailed,
+  heldRetryJobs,
   intakeReady,
   selectZaloKeys,
   shouldRunBatchNow,
@@ -73,6 +74,19 @@ test('buildMisaJobs: job đúng dạng modal, nhóm không nhánh vào noBranchK
 
 test('buildMisaJobs: không có seed → không job', () => {
   assert.deepEqual(buildMisaJobs([], []), { jobs: [], noBranchKeys: [] })
+})
+
+test('heldRetryJobs: chỉ đẩy lại đơn held, bỏ đơn đã tồn tại / lỗi / đã ghi', () => {
+  const job = (k: string) => ({ key: k, po: k, routeKey: 'r', branch: 'ha_thanh', excelRows: [1] })
+  const jobs = [job('EMART'), job('SATRA1'), job('SATRA2'), job('X'), job('Y')]
+  const out = heldRetryJobs(jobs, {
+    EMART: { status: 'exists' },
+    SATRA1: { status: 'held' },
+    SATRA2: { status: 'held' },
+    X: { status: 'invalid' },
+    // Y: không có trạng thái → không đoán, không đẩy lại
+  })
+  assert.deepEqual(out.map((j) => j.key), ['SATRA1', 'SATRA2'])
 })
 
 test('fillMissingAsFailed: file chưa có mục nào nhận lý do lỗi xử lý, giữ mục cũ', () => {

@@ -11,7 +11,10 @@ export const REASON = {
   zalo: 'chưa gửi Zalo',
   tmdt: 'file TMĐT cần chọn khoảng ngày',
   // Đi kèm lý do khác: người xử lý tay đơn này không được gửi Zalo lần nữa.
-  zaloSent: 'đã gửi Zalo (giá hệ thống) — đừng gửi lại',
+  // "(giá hệ thống)" chỉ đúng với đơn sai giá — đơn đúng giá bị lỗi MISA thì
+  // tin Zalo đã đúng giá, ghi thêm chữ đó chỉ gây hiểu nhầm.
+  zaloSent: 'đã gửi Zalo — đừng gửi lại',
+  zaloSentSystemPrice: 'đã gửi Zalo (giá hệ thống) — đừng gửi lại',
 } as const
 
 // Khớp outlookintake.PendingItem phía Go (json: file, po, reason).
@@ -93,7 +96,10 @@ export function classifyBatch(input: ClassifyInput): PendingItem[] {
     if (!allFailed && zaloOk[key] !== true) reasons.push(REASON.zalo)
     // Nhóm vào chờ xử lý vì lý do khác nhưng Zalo ĐÃ gửi: ghi rõ để lúc xử lý
     // tay không gửi Zalo lần hai. Nhóm sạch thì không vào chờ xử lý nên thôi.
-    if (reasons.length > 0 && zaloOk[key] === true) reasons.push(REASON.zaloSent)
+    if (reasons.length > 0 && zaloOk[key] === true) {
+      const mismatch = list.some((r) => r.statusKind === 'warning')
+      reasons.push(mismatch ? REASON.zaloSentSystemPrice : REASON.zaloSent)
+    }
 
     const names: string[] = []
     for (const r of list) if (!names.includes(r.fileName)) names.push(r.fileName)

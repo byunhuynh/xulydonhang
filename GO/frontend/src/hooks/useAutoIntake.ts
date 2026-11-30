@@ -20,6 +20,7 @@ import {
   fileByName,
   filesWithoutRows,
   fillMissingAsFailed,
+  heldRetryJobs,
   intakeReady,
   selectZaloKeys,
   shouldRunBatchNow,
@@ -169,17 +170,28 @@ async function runChain(batch: IntakeBatch, onItems: (items: PendingItem[]) => v
     }
     const built = buildMisaJobs(clean, infos)
     noBranchKeys = built.noBranchKeys
-    if (built.jobs.length > 0) {
+    const pushOnce = async (jobs: typeof built.jobs) => {
       const misaWait = waitEvent('misa:done')
       store().clearMisaResults()
       store().setPushing(true)
       try {
-        await PushMisa(built.jobs, false)
+        await PushMisa(jobs, false)
         await misaWait.done
       } catch (err) {
         misaWait.cancel()
         store().appendLog(`❌ Lỗi đẩy MISA: ${String(err)}`)
         store().setPushing(false)
+      }
+    }
+    if (built.jobs.length > 0) {
+      await pushOnce(built.jobs)
+      // Một đơn "đã tồn tại"/không hợp lệ làm MISA chặn ghi cả nhánh; đơn hợp
+      // lệ còn lại bị 'held'. Đẩy lại riêng chúng đúng MỘT lần (không force)
+      // — lượt thứ hai chỉ còn đơn MISA đã báo hợp lệ.
+      const retry = heldRetryJobs(built.jobs, store().misaOrders)
+      if (retry.length > 0) {
+        store().appendLog(`🔁 MISA: đẩy lại ${retry.length} đơn hợp lệ bị giữ vì đơn khác cùng nhánh lỗi/đã tồn tại`)
+        await pushOnce(retry)
       }
     }
   }

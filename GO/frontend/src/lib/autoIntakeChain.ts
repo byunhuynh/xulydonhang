@@ -56,6 +56,14 @@ export function buildMisaJobs(
   return { jobs, noBranchKeys }
 }
 
+// heldRetryJobs: MISA chặn ghi CẢ nhánh khi một đơn trong nhánh không hợp
+// lệ — hay gặp nhất là đơn "đã tồn tại" (đã đẩy tay trước đó). Các đơn còn
+// lại khi đó ở trạng thái 'held' (hợp lệ nhưng chưa ghi). Đẩy lại riêng
+// chúng, vẫn KHÔNG force: đúng việc người dùng làm khi bấm tay lần nữa.
+export function heldRetryJobs(jobs: MisaJob[], statuses: Record<string, { status: string }>): MisaJob[] {
+  return jobs.filter((j) => statuses[j.key]?.status === 'held')
+}
+
 // fillMissingAsFailed: chuỗi gãy giữa chừng thì không biết file nào đã ổn —
 // mọi file của lô chưa có mục nào đều vào chờ xử lý với lý do lỗi xử lý,
 // thà kiểm tay thừa còn hơn mất đơn.

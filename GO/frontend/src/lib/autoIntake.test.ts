@@ -124,9 +124,15 @@ test('classifyBatch: nhóm có lý do khác mà Zalo đã gửi → thêm lý do
   const r = classifyBatch(input({ rows: [row({ statusKind: 'warning' })], zaloOk: { 'PO-1': true }, misaOrders: {} }))
   assert.deepEqual(r, [
     { file: 'C:/b/a.pdf', po: 'PO-1', reason: REASON.warning },
-    { file: 'C:/b/a.pdf', po: 'PO-1', reason: REASON.zaloSent },
+    { file: 'C:/b/a.pdf', po: 'PO-1', reason: REASON.zaloSentSystemPrice },
   ])
-  assert.equal(REASON.zaloSent, 'đã gửi Zalo (giá hệ thống) — đừng gửi lại')
+  assert.equal(REASON.zaloSentSystemPrice, 'đã gửi Zalo (giá hệ thống) — đừng gửi lại')
+})
+
+test('classifyBatch: đơn đúng giá lỗi MISA đã gửi Zalo → không gắn chữ "giá hệ thống"', () => {
+  const r = classifyBatch(input({ misaOrders: { 'PO-1': st('PO-1', 'held') }, zaloOk: { 'PO-1': true } }))
+  assert.deepEqual(r.map((i) => i.reason), [REASON.misa, REASON.zaloSent])
+  assert.equal(REASON.zaloSent, 'đã gửi Zalo — đừng gửi lại')
 })
 
 test('classifyBatch: nhóm sạch đã gửi Zalo → không có mục zaloSent', () => {
