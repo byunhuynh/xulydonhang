@@ -14,6 +14,10 @@ import {
 import { createBatchProgress, type BatchProgress } from '../lib/batchProgress'
 import type { TMDTMissingCombo } from '../lib/tmdtMissing'
 import type { MisaOrderStatus } from '../lib/misaBranch'
+import type { TableOrigin } from '../lib/autoIntakeChain'
+import type { main } from '../../wailsjs/go/models'
+
+export type IntakeStatus = main.IntakeStatus
 
 export type LockStatus = 'checking' | 'unlocked' | 'locked'
 
@@ -77,6 +81,16 @@ interface AppState {
   completeJITPeriodUpdate: (request: JITPeriodRequest, period?: string) => boolean
   adjustRowDonGia: (rowIndex: number, delta: number) => void
   setLockStatus: (status: LockStatus) => void
+  tableOrigin: TableOrigin
+  setTableOrigin: (origin: TableOrigin) => void
+  misaModalOpen: boolean
+  setMisaModalOpen: (open: boolean) => void
+  zaloSending: boolean
+  setZaloSending: (sending: boolean) => void
+  autoRunning: boolean
+  setAutoRunning: (running: boolean) => void
+  intakeStatus: IntakeStatus | null
+  setIntakeStatus: (status: IntakeStatus | null) => void
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -127,6 +141,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   // sung. null = không có modal. Backend đang CHỜ trên channel khi khác
   // null, nên mọi đường đóng modal phải gọi Resolve hoặc Cancel.
   tmdtMissing: null,
+  // Bảng đang chứa kết quả của ai: 'manual' = lô tay, tự động Outlook phải
+  // tạm dừng tới khi người dùng bấm "Xong, cho chạy tiếp" ('released') —
+  // chạy lô tự động là resetRows, xoá mất kết quả người dùng đang xem.
+  tableOrigin: 'empty',
+  // Các cờ dưới đây nằm ở store (không phải state cục bộ) vì useAutoIntake
+  // cần đọc chúng để báo Go "UI đang rảnh" (SetIntakeReady).
+  misaModalOpen: false,
+  zaloSending: false,
+  // true suốt chuỗi tự động (xử lý → Zalo → MISA → FinishIntakeBatch):
+  // khoá nút tay để người dùng không chen một lô tay vào giữa.
+  autoRunning: false,
+  intakeStatus: null,
   setFiles: (files) => set({ files }),
   addFiles: (newFiles) =>
     set((state) => ({
@@ -234,4 +260,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   // với một form trống — backend chỉ phát sự kiện khi thực sự thiếu, đây
   // là lớp phòng vệ thứ hai.
   setTMDTMissing: (list) => set({ tmdtMissing: list && list.length > 0 ? list : null }),
+  setTableOrigin: (tableOrigin) => set({ tableOrigin }),
+  setMisaModalOpen: (misaModalOpen) => set({ misaModalOpen }),
+  setZaloSending: (zaloSending) => set({ zaloSending }),
+  setAutoRunning: (autoRunning) => set({ autoRunning }),
+  setIntakeStatus: (intakeStatus) => set({ intakeStatus }),
 }))

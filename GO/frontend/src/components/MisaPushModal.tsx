@@ -76,6 +76,14 @@ export function MisaPushModal({ onClose }: MisaPushModalProps) {
   const cardRef = useRef<HTMLDivElement>(null)
   useModalEntrance(backdropRef, cardRef, [!!groups])
 
+  // Modal mở = người dùng đang chọn nhánh/đẩy tay: báo store để tự động
+  // Outlook không chạy lô mới làm đổi bảng ngay dưới tay họ.
+  useEffect(() => {
+    const setOpen = useAppStore.getState().setMisaModalOpen
+    setOpen(true)
+    return () => setOpen(false)
+  }, [])
+
   useEffect(() => {
     // groupKeyFor truyền vào đây là chỗ DUY NHẤT nối modal với định
     // nghĩa khoá nhóm dùng chung của bảng kết quả và nút gửi Zalo.

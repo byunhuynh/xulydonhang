@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { FaPaperPlane, FaSpinner } from 'react-icons/fa6'
 import { useAppStore } from '../store/appStore'
 import { SendZaloMessages } from '../../wailsjs/go/main/App'
@@ -16,8 +15,10 @@ export function ZaloSendButton() {
   const jitPeriodState = useAppStore((s) => s.jitPeriodState)
   const appendLog = useAppStore((s) => s.appendLog)
   // Chặn bấm lần hai khi lượt trước chưa trả về: mỗi lần bấm là một lượt
-  // gửi thật, bấm đúp là khách nhận hai tin.
-  const [sending, setSending] = useState(false)
+  // gửi thật, bấm đúp là khách nhận hai tin. Ở store vì chuỗi tự động
+  // Outlook cũng bật cờ này lúc gửi, và cần đọc nó để biết UI có rảnh.
+  const sending = useAppStore((s) => s.zaloSending)
+  const setSending = useAppStore((s) => s.setZaloSending)
 
   async function handleSendZalo() {
     // Dựng job ở lib/zaloJobs.ts để chuỗi tự động nhận Outlook dùng chung.

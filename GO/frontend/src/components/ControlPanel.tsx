@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { FaCloudArrowUp, FaRocket, FaSpinner } from 'react-icons/fa6'
 import { useAppStore } from '../store/appStore'
-import { InspectTMDTFiles, ProcessFiles } from '../../wailsjs/go/main/App'
+import { InspectTMDTFiles } from '../../wailsjs/go/main/App'
+import { startProcessing } from '../lib/startProcessing'
 import { TMDTDateRangeModal } from './TMDTDateRangeModal'
 import type { TMDTDateRange } from '../lib/tmdtDateRange'
 import { MisaPushModal } from './MisaPushModal'
@@ -9,11 +10,13 @@ import { MisaPushModal } from './MisaPushModal'
 export function ControlPanel() {
   const files = useAppStore((s) => s.files)
   const isProcessing = useAppStore((s) => s.isProcessing)
-  const setProcessing = useAppStore((s) => s.setProcessing)
   const appendLog = useAppStore((s) => s.appendLog)
-  const resetRows = useAppStore((s) => s.resetRows)
   const rows = useAppStore((s) => s.rows)
   const isPushing = useAppStore((s) => s.isPushing)
+  // Chuỗi tự động Outlook đang chạy: khoá nút tay, chen lô tay vào giữa là
+  // resetRows xoá bảng mà chuỗi đang đọc để gửi Zalo/MISA.
+  const autoRunning = useAppStore((s) => s.autoRunning)
+  const AUTO_TITLE = 'Đang chạy lô tự động từ Outlook'
 
   // Danh sách file TMĐT đang chờ người dùng chọn khoảng ngày. Modal chỉ
   // bật khi người dùng bấm "Xử lý" — thả file vào không hỏi gì.
@@ -44,15 +47,7 @@ export function ControlPanel() {
   }
 
   async function startBatch(ranges: Record<string, TMDTDateRange>) {
-    resetRows()
-    setProcessing(true)
-    appendLog('🚀 Bắt đầu xử lý...')
-    try {
-      await ProcessFiles(files, ranges)
-    } catch (err) {
-      appendLog(`❌ Lỗi xử lý: ${String(err)}`)
-      setProcessing(false)
-    }
+    await startProcessing(files, ranges, 'manual')
   }
 
   // Nút này LUÔN là "Xử lý đơn hàng", có tick chọn đơn hay không. Nút gửi
@@ -66,9 +61,11 @@ export function ControlPanel() {
           // đang đẩy: đóng modal không dừng lượt đẩy ở backend, nên mở lại
           // phải thấy đúng trạng thái từng đơn (xem misaOrders trong store).
           onClick={() => setIsMisaOpen(true)}
-          disabled={rows.length === 0 || isProcessing}
+          disabled={rows.length === 0 || isProcessing || autoRunning}
           title={
-            rows.length === 0
+            autoRunning
+              ? AUTO_TITLE
+              : rows.length === 0
               ? 'Xử lý đơn hàng trước đã'
               : isPushing
                 ? 'Đang đẩy lên MISA — bấm để xem tiến độ từng đơn'
@@ -81,7 +78,8 @@ export function ControlPanel() {
         </button>
         <button
           onClick={handleProcess}
-          disabled={isProcessing || isPushing}
+          disabled={isProcessing || isPushing || autoRunning}
+          title={autoRunning ? AUTO_TITLE : undefined}
           className={`ml-auto inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-br from-accent to-[#1a9dc4] px-5 py-2.5 text-sm font-extrabold tracking-wide text-[#0a1620] transition-transform hover:brightness-110 active:scale-[0.98] disabled:opacity-60 ${
             !isProcessing ? 'animate-pulse-glow' : ''
           }`}

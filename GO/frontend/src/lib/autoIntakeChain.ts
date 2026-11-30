@@ -1,0 +1,91 @@
+import type { OrderRow } from '../types.ts'
+import type { MisaGroupSeed } from './misaBranch.ts'
+import { REASON, type PendingItem } from './autoIntake.ts'
+
+// Các bước thuần của chuỗi tự động Outlook (hooks/useAutoIntake.ts), tách
+// ra để test bằng node:test — hook chỉ còn việc nối sự kiện Wails.
+
+export type TableOrigin = 'empty' | 'manual' | 'auto' | 'released'
+
+// fileByName: OrderRow.fileName là tên gốc, classifyBatch cần đường dẫn
+// tuyệt đối để Go chép đúng file. Đường dẫn Windows nên tách cả \ lẫn /.
+export function fileByName(paths: string[]): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const p of paths) out[p.split(/[\\/]/).pop() ?? p] = p
+  return out
+}
+
+// selectZaloKeys: gửi Zalo MỌI nhóm (kể cả sai giá) trừ nhóm toàn dòng lỗi —
+// trang không đọc được thì không có gì để báo khách, và classifyBatch cũng
+// không gắn lý do Zalo cho nhóm đó.
+export function selectZaloKeys(rows: OrderRow[], groupKey: (r: OrderRow) => string): string[] {
+  const order: string[] = []
+  const hasLive = new Set<string>()
+  for (const r of rows) {
+    const k = groupKey(r)
+    if (!order.includes(k)) order.push(k)
+    if (r.statusKind !== 'failed') hasLive.add(k)
+  }
+  return order.filter((k) => hasLive.has(k))
+}
+
+export interface MisaRouteInfoLike { key: string; label: string; branch: string }
+export interface MisaJob { key: string; po: string; routeKey: string; branch: string; excelRows: number[] }
+
+// buildMisaJobs dựng job đúng dạng MisaPushModal.handlePush gửi. infos khớp
+// seeds theo chỉ số (MisaResolveRoutes trả cùng thứ tự). Không đoán nhánh:
+// nhóm chưa map nhánh vào noBranchKeys để người dùng tự đẩy tay.
+export function buildMisaJobs(
+  seeds: MisaGroupSeed[],
+  infos: MisaRouteInfoLike[],
+): { jobs: MisaJob[]; noBranchKeys: string[] } {
+  const jobs: MisaJob[] = []
+  const noBranchKeys: string[] = []
+  seeds.forEach((s, i) => {
+    const branch = infos[i]?.branch ?? ''
+    if (!branch) {
+      noBranchKeys.push(s.key)
+      return
+    }
+    jobs.push({ key: s.key, po: s.po, routeKey: infos[i]?.key ?? s.system, branch, excelRows: s.excelRows })
+  })
+  return { jobs, noBranchKeys }
+}
+
+// fillMissingAsFailed: chuỗi gãy giữa chừng thì không biết file nào đã ổn —
+// mọi file của lô chưa có mục nào đều vào chờ xử lý với lý do lỗi xử lý,
+// thà kiểm tay thừa còn hơn mất đơn.
+export function fillMissingAsFailed(files: string[], items: PendingItem[]): PendingItem[] {
+  const have = new Set(items.map((it) => it.file))
+  const out = [...items]
+  for (const f of files) if (!have.has(f)) out.push({ file: f, po: '', reason: REASON.failed })
+  return out
+}
+
+export interface ReadyInput {
+  enabled: boolean
+  tableOrigin: TableOrigin
+  isProcessing: boolean
+  isPushing: boolean
+  zaloSending: boolean
+  misaModalOpen: boolean
+  settingsOpen: boolean
+  tmdtMissingOpen: boolean
+  autoRunning: boolean
+}
+
+// intakeReady: Go chỉ quét Outlook khi UI rảnh hẳn. Bảng đang giữ kết quả
+// lô tay thì dừng — chạy lô tự động sẽ xoá kết quả người dùng đang xem.
+export function intakeReady(s: ReadyInput): boolean {
+  return (
+    s.enabled &&
+    s.tableOrigin !== 'manual' &&
+    !s.isProcessing &&
+    !s.isPushing &&
+    !s.zaloSending &&
+    !s.misaModalOpen &&
+    !s.settingsOpen &&
+    !s.tmdtMissingOpen &&
+    !s.autoRunning
+  )
+}

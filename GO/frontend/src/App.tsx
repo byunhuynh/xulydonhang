@@ -10,6 +10,7 @@ import { TMDTMissingModal } from './components/TMDTMissingModal'
 import AnimatedBlueLogo from './components/AnimatedBlueLogo'
 import StartupLogoLoader from './components/StartupLogoLoader'
 import { useWailsEvents } from './hooks/useWailsEvents'
+import { useAutoIntake } from './hooks/useAutoIntake'
 import { useAppStore } from './store/appStore'
 import { formatBatchProgress } from './lib/batchProgress'
 import { InitializeApp } from '../wailsjs/go/main/App'
@@ -18,6 +19,7 @@ type TabKey = 'process' | 'info'
 
 function App() {
   useWailsEvents()
+  useAutoIntake()
   const [tab, setTab] = useState<TabKey>('process')
   const isProcessing = useAppStore((s) => s.isProcessing)
   const batchProgress = useAppStore((s) => s.batchProgress)
