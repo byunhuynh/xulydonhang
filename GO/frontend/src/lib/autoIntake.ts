@@ -1,4 +1,4 @@
-import type { OrderRow } from '../types'
+import type { OrderRow } from '../types.ts'
 import type { MisaGroupSeed, MisaOrderStatus } from './misaBranch.ts'
 
 // Chuỗi lý do ghi vào _lý do.txt — giữ nguyên văn theo thiết kế.
@@ -46,7 +46,6 @@ export interface ClassifyInput {
   groupKey: (r: OrderRow) => string
   fileByName: Record<string, string> // OrderRow.fileName → đường dẫn tuyệt đối trong lô
   zaloOk: Record<string, boolean> // khoá nhóm → kết quả zalo:sent
-  misaPushedKeys: string[] // nhóm đã đưa vào PushMisa
   misaOrders: Record<string, MisaOrderStatus>
   noBranchKeys: string[]
   noExcelRowKeys: string[] // skipped của buildMisaGroups
@@ -61,8 +60,6 @@ export function classifyBatch(input: ClassifyInput): PendingItem[] {
   const { rows, groupKey, fileByName, zaloOk, misaOrders, tmdtFiles } = input
   const noBranch = new Set(input.noBranchKeys)
   const noExcel = new Set(input.noExcelRowKeys)
-  // misaPushedKeys không cần riêng: nhóm đủ điều kiện mà không có trạng thái
-  // ok/exists (dù đã đẩy mà không phản hồi, hay chưa đẩy) đều là "chưa xong".
   const out: PendingItem[] = []
   const seen = new Set<string>()
   const add = (file: string, po: string, reason: string) => {
@@ -81,11 +78,17 @@ export function classifyBatch(input: ClassifyInput): PendingItem[] {
       if (noExcel.has(key)) reasons.push(REASON.noExcelRows)
       else if (noBranch.has(key)) reasons.push(REASON.noBranch)
       else {
+        // Thiếu trạng thái MISA của nhóm đã done = chưa đẩy hoặc đẩy lỗi.
         const s = misaOrders[key]?.status
         if (s !== 'ok' && s !== 'exists') reasons.push(REASON.misa)
       }
+    } else {
+      // processing / trạng thái lạ: chưa xong thì không được lọt im lặng.
+      reasons.push(REASON.failed)
     }
-    if (zaloOk[key] !== true) reasons.push(REASON.zalo)
+    // Nhóm toàn dòng lỗi không bao giờ được gửi Zalo → không thêm lý do zalo.
+    const allFailed = list.every((r) => r.statusKind === 'failed')
+    if (!allFailed && zaloOk[key] !== true) reasons.push(REASON.zalo)
 
     const names: string[] = []
     for (const r of list) if (!names.includes(r.fileName)) names.push(r.fileName)
