@@ -55,10 +55,10 @@ test('classifyBatch: warning group gets warning and still zalo reason when unsen
 })
 
 test('classifyBatch: pushed group without status is misa failure', () => {
-  const r = classifyBatch(input({ misaOrders: {} }))
-  assert.deepEqual(r, [{ file: 'C:/b/a.pdf', po: 'PO-1', reason: REASON.misa }])
+  const r = classifyBatch(input({ misaOrders: {}, zaloOk: {} }))
+  assert.deepEqual(r.map((i) => i.reason), [REASON.misa, REASON.zalo])
   const r2 = classifyBatch(input({ misaOrders: { 'PO-1': st('PO-1', 'failed') } }))
-  assert.deepEqual(r2.map((i) => i.reason), [REASON.misa])
+  assert.deepEqual(r2.map((i) => i.reason), [REASON.misa, REASON.zaloSent])
 })
 
 test('classifyBatch: missing zalo result counts as not sent', () => {
@@ -76,21 +76,23 @@ test('classifyBatch: no branch and no excel rows reasons', () => {
   }))
   assert.deepEqual(r, [
     { file: 'C:/b/a.pdf', po: 'A', reason: REASON.noBranch },
+    { file: 'C:/b/a.pdf', po: 'A', reason: REASON.zaloSent },
     { file: 'C:/b/b.pdf', po: 'B', reason: REASON.noExcelRows },
+    { file: 'C:/b/b.pdf', po: 'B', reason: REASON.zaloSent },
   ])
 })
 
 test('classifyBatch: failed file row maps to its file path via fileByName', () => {
   const r = classifyBatch(input({
     rows: [row({ po: '', fileName: 'bad.pdf', statusKind: 'failed' })],
-    fileByName: { 'bad.pdf': 'C:/b/bad.pdf' }, zaloOk: { '': true }, misaOrders: {},
+    fileByName: { 'bad.pdf': 'C:/b/bad.pdf' }, zaloOk: {}, misaOrders: {},
   }))
   assert.deepEqual(r, [{ file: 'C:/b/bad.pdf', po: '', reason: REASON.failed }])
 })
 
 test('classifyBatch: processing row counts as failed', () => {
   const rows = [row({ statusKind: 'done' }), row({ statusKind: 'processing' })]
-  assert.deepEqual(classifyBatch(input({ rows })), [{ file: 'C:/b/a.pdf', po: 'PO-1', reason: REASON.failed }])
+  assert.deepEqual(classifyBatch(input({ rows })).map((i) => i.reason), [REASON.failed, REASON.zaloSent])
   const r = classifyBatch(input({ rows: [row({ statusKind: '' })], zaloOk: {} }))
   assert.deepEqual(r.map((i) => i.reason), [REASON.failed, REASON.zalo])
 })
@@ -103,17 +105,37 @@ test('classifyBatch: all-failed group gets no zalo reason', () => {
 })
 
 test('classifyBatch: file missing from fileByName falls back to fileName', () => {
-  const r = classifyBatch(input({ fileByName: {}, misaOrders: {} }))
-  assert.deepEqual(r, [{ file: 'a.pdf', po: 'PO-1', reason: REASON.misa }])
+  const r = classifyBatch(input({ fileByName: {}, misaOrders: {}, zaloOk: {} }))
+  assert.deepEqual(r.map((i) => i.file), ['a.pdf', 'a.pdf'])
 })
 
 test('classifyBatch: TMĐT files listed with tmdt reason, last, no duplicates', () => {
   const r = classifyBatch(input({
-    rows: [row({ statusKind: 'failed' }), row({ statusKind: 'failed' })], zaloOk: { 'PO-1': true },
+    rows: [row({ statusKind: 'failed' }), row({ statusKind: 'failed' })], zaloOk: {},
     tmdtFiles: ['C:/b/t.xlsx'],
   }))
   assert.deepEqual(r, [
     { file: 'C:/b/a.pdf', po: 'PO-1', reason: REASON.failed },
     { file: 'C:/b/t.xlsx', po: '', reason: REASON.tmdt },
   ])
+})
+
+test('classifyBatch: nhóm có lý do khác mà Zalo đã gửi → thêm lý do đừng gửi lại, đứng sau', () => {
+  const r = classifyBatch(input({ rows: [row({ statusKind: 'warning' })], zaloOk: { 'PO-1': true }, misaOrders: {} }))
+  assert.deepEqual(r, [
+    { file: 'C:/b/a.pdf', po: 'PO-1', reason: REASON.warning },
+    { file: 'C:/b/a.pdf', po: 'PO-1', reason: REASON.zaloSent },
+  ])
+  assert.equal(REASON.zaloSent, 'đã gửi Zalo (giá hệ thống) — đừng gửi lại')
+})
+
+test('classifyBatch: nhóm sạch đã gửi Zalo → không có mục zaloSent', () => {
+  assert.deepEqual(classifyBatch(input({ zaloOk: { 'PO-1': true } })), [])
+})
+
+test('classifyBatch: Zalo chưa gửi → không có lý do zaloSent', () => {
+  for (const zaloOk of [{}, { 'PO-1': false }]) {
+    const r = classifyBatch(input({ rows: [row({ statusKind: 'warning' })], zaloOk, misaOrders: {} }))
+    assert.deepEqual(r.map((i) => i.reason), [REASON.warning, REASON.zalo])
+  }
 })

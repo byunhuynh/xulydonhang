@@ -78,6 +78,7 @@ export function filesWithoutRows(files: string[], rows: OrderRow[]): PendingItem
 
 export interface ReadyInput {
   enabled: boolean
+  locked: boolean // giấy phép chưa mở khoá (LockOverlay đang che app)
   tableOrigin: TableOrigin
   isProcessing: boolean
   isPushing: boolean
@@ -94,6 +95,7 @@ export interface ReadyInput {
 export function intakeReady(s: ReadyInput): boolean {
   return (
     s.enabled &&
+    !s.locked &&
     s.tableOrigin !== 'manual' &&
     !s.isProcessing &&
     !s.isPushing &&
@@ -110,7 +112,17 @@ export function intakeReady(s: ReadyInput): boolean {
 // mail, nên intake:batch có thể tới khi UI vừa bận (người dùng bấm xử lý
 // tay). Khi đó phải GIỮ lô lại chứ không chạy đè lên bảng/sự kiện của lô
 // tay. Bỏ qua enabled: file đã tải và mail đã đánh dấu đọc, tắt tự động
-// giữa chừng vẫn phải xử lý nốt lô này.
+// giữa chừng vẫn phải xử lý nốt lô này. Giấy phép khoá thì vẫn giữ lô: app
+// bị khoá không được tải/gửi Zalo/đẩy MISA thay người dùng.
 export function shouldRunBatchNow(s: ReadyInput): boolean {
   return intakeReady({ ...s, enabled: true })
+}
+
+// zaloWaitTimeoutMs: Go gửi tuần tự, mỗi job tối đa 2 lần × zaloJobTimeout
+// (90 giây). Lô nhiều tin mà chờ cố định 30 phút thì có thể hết giờ trong
+// khi Go vẫn đang gửi — bước MISA/phân loại sẽ chạy với zaloOk thiếu. Cộng
+// thêm 5 phút cho đăng nhập/mở Chrome, không bao giờ dưới 30 phút.
+const ZALO_JOB_TIMEOUT_MS = 90 * 1000
+export function zaloWaitTimeoutMs(jobCount: number): number {
+  return Math.max(30 * 60 * 1000, jobCount * 2 * ZALO_JOB_TIMEOUT_MS + 5 * 60 * 1000)
 }

@@ -23,6 +23,7 @@ import {
   intakeReady,
   selectZaloKeys,
   shouldRunBatchNow,
+  zaloWaitTimeoutMs,
   type ReadyInput,
 } from '../lib/autoIntakeChain'
 
@@ -33,6 +34,7 @@ type StoreState = ReturnType<typeof useAppStore.getState>
 function readyInputOf(s: StoreState): ReadyInput {
   return {
     enabled: !!s.intakeStatus?.enabled,
+    locked: s.lockStatus !== 'unlocked',
     tableOrigin: s.tableOrigin,
     isProcessing: s.isProcessing,
     isPushing: s.isPushing,
@@ -62,7 +64,7 @@ interface EventWait {
 
 // waitEvent PHẢI được gọi TRƯỚC method Go tương ứng: Go phát sự kiện từ
 // goroutine nền, có thể tới trước cả khi lời gọi bind trả về.
-function waitEvent(name: string): EventWait {
+function waitEvent(name: string, timeoutMs = EVENT_TIMEOUT_MS): EventWait {
   let fired = false
   let settle: (v: boolean) => void = () => {}
   const done = new Promise<boolean>((resolve) => { settle = resolve })
@@ -73,9 +75,9 @@ function waitEvent(name: string): EventWait {
   })
   const timer = setTimeout(() => {
     off()
-    useAppStore.getState().appendLog(`⚠️ Tự động Outlook: quá ${EVENT_TIMEOUT_MS / 60000} phút không thấy "${name}" — coi bước này là lỗi.`)
+    useAppStore.getState().appendLog(`⚠️ Tự động Outlook: quá ${Math.round(timeoutMs / 60000)} phút không thấy "${name}" — coi bước này là lỗi.`)
     settle(false)
-  }, EVENT_TIMEOUT_MS)
+  }, timeoutMs)
   return {
     done,
     fired: () => fired,
@@ -136,7 +138,7 @@ async function runChain(batch: IntakeBatch, onItems: (items: PendingItem[]) => v
     const offSent = EventsOn('zalo:sent', (d: { po: string; ok: boolean }) => {
       if (d?.po) zaloOk[d.po] = d.ok === true
     })
-    const zaloWait = waitEvent('zalo:done')
+    const zaloWait = waitEvent('zalo:done', zaloWaitTimeoutMs(jobs.length))
     store().appendLog(`📨 Bắt đầu gửi ${jobs.length} tin Zalo...`)
     store().setZaloSending(true)
     try {
@@ -237,6 +239,7 @@ async function handleBatch(batch: IntakeBatch) {
 // nhận trạng thái/log, và chạy chuỗi cho mỗi intake:batch.
 export function useAutoIntake() {
   const enabled = useAppStore((s) => !!s.intakeStatus?.enabled)
+  const locked = useAppStore((s) => s.lockStatus !== 'unlocked')
   const tableOrigin = useAppStore((s) => s.tableOrigin)
   const isProcessing = useAppStore((s) => s.isProcessing)
   const isPushing = useAppStore((s) => s.isPushing)
@@ -249,7 +252,7 @@ export function useAutoIntake() {
   const tmdtRangeOpen = useAppStore((s) => s.tmdtRangeOpen)
 
   const input: ReadyInput = {
-    enabled, tableOrigin, isProcessing, isPushing, zaloSending,
+    enabled, locked, tableOrigin, isProcessing, isPushing, zaloSending,
     misaModalOpen, settingsOpen, tmdtMissingOpen, tmdtRangeOpen, autoRunning,
   }
   const ready = intakeReady(input)

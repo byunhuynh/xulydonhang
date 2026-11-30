@@ -10,6 +10,8 @@ export const REASON = {
   misa: 'MISA từ chối / lỗi',
   zalo: 'chưa gửi Zalo',
   tmdt: 'file TMĐT cần chọn khoảng ngày',
+  // Đi kèm lý do khác: người xử lý tay đơn này không được gửi Zalo lần nữa.
+  zaloSent: 'đã gửi Zalo (giá hệ thống) — đừng gửi lại',
 } as const
 
 // Khớp outlookintake.PendingItem phía Go (json: file, po, reason).
@@ -89,6 +91,9 @@ export function classifyBatch(input: ClassifyInput): PendingItem[] {
     // Nhóm toàn dòng lỗi không bao giờ được gửi Zalo → không thêm lý do zalo.
     const allFailed = list.every((r) => r.statusKind === 'failed')
     if (!allFailed && zaloOk[key] !== true) reasons.push(REASON.zalo)
+    // Nhóm vào chờ xử lý vì lý do khác nhưng Zalo ĐÃ gửi: ghi rõ để lúc xử lý
+    // tay không gửi Zalo lần hai. Nhóm sạch thì không vào chờ xử lý nên thôi.
+    if (reasons.length > 0 && zaloOk[key] === true) reasons.push(REASON.zaloSent)
 
     const names: string[] = []
     for (const r of list) if (!names.includes(r.fileName)) names.push(r.fileName)

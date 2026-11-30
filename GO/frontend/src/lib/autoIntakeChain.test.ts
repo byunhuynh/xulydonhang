@@ -9,6 +9,7 @@ import {
   intakeReady,
   selectZaloKeys,
   shouldRunBatchNow,
+  zaloWaitTimeoutMs,
   type ReadyInput,
 } from './autoIntakeChain.ts'
 import { REASON } from './autoIntake.ts'
@@ -83,7 +84,7 @@ test('fillMissingAsFailed: file chưa có mục nào nhận lý do lỗi xử l�
 })
 
 const readyBase: ReadyInput = {
-  enabled: true, tableOrigin: 'empty', isProcessing: false, isPushing: false,
+  enabled: true, locked: false, tableOrigin: 'empty', isProcessing: false, isPushing: false,
   zaloSending: false, misaModalOpen: false, settingsOpen: false, tmdtMissingOpen: false,
   tmdtRangeOpen: false, autoRunning: false,
 }
@@ -96,7 +97,7 @@ test('intakeReady: mọi điều kiện thoả → true; auto/released cũng ch�
 
 test('intakeReady: bất kỳ điều kiện chặn nào → false', () => {
   const blockers: Partial<ReadyInput>[] = [
-    { enabled: false }, { tableOrigin: 'manual' }, { isProcessing: true }, { isPushing: true },
+    { enabled: false }, { locked: true }, { tableOrigin: 'manual' }, { isProcessing: true }, { isPushing: true },
     { zaloSending: true }, { misaModalOpen: true }, { settingsOpen: true },
     { tmdtMissingOpen: true }, { tmdtRangeOpen: true }, { autoRunning: true },
   ]
@@ -108,7 +109,7 @@ test('shouldRunBatchNow: lô đã tải thì chạy cả khi vừa tắt tự đ
   assert.equal(shouldRunBatchNow({ ...readyBase, enabled: false }), true)
   assert.equal(shouldRunBatchNow({ ...readyBase, tableOrigin: 'released' }), true)
   const busy: Partial<ReadyInput>[] = [
-    { tableOrigin: 'manual' }, { isProcessing: true }, { isPushing: true }, { zaloSending: true },
+    { locked: true }, { tableOrigin: 'manual' }, { isProcessing: true }, { isPushing: true }, { zaloSending: true },
     { misaModalOpen: true }, { settingsOpen: true }, { tmdtMissingOpen: true },
     { tmdtRangeOpen: true }, { autoRunning: true },
   ]
@@ -121,4 +122,19 @@ test('filesWithoutRows: file không ra dòng nào → lỗi xử lý; file có d
     { file: 'C:\\o\\b.pdf', po: '', reason: REASON.failed },
   ])
   assert.deepEqual(filesWithoutRows(['x.pdf'], []), [{ file: 'x.pdf', po: '', reason: REASON.failed }])
+})
+
+test('intakeReady/shouldRunBatchNow: giấy phép khoá → không quét, không chạy lô', () => {
+  assert.equal(intakeReady({ ...readyBase, locked: true }), false)
+  assert.equal(shouldRunBatchNow({ ...readyBase, locked: true }), false)
+  assert.equal(shouldRunBatchNow({ ...readyBase, locked: true, enabled: false }), false)
+})
+
+test('zaloWaitTimeoutMs: tối thiểu 30 phút, lô lớn thì jobs × 2 × 90 s + 5 phút', () => {
+  const min = 30 * 60 * 1000
+  assert.equal(zaloWaitTimeoutMs(0), min)
+  assert.equal(zaloWaitTimeoutMs(1), min)
+  assert.equal(zaloWaitTimeoutMs(8), min) // 8×180 s + 5 phút = 29 phút < 30
+  assert.equal(zaloWaitTimeoutMs(9), 9 * 180 * 1000 + 5 * 60 * 1000) // 32 phút
+  assert.equal(zaloWaitTimeoutMs(40), 125 * 60 * 1000)
 })
