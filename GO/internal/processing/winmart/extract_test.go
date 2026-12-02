@@ -1,6 +1,9 @@
 package winmart
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseOrderInfo_ExtractsPONumberDatesAndNote(t *testing.T) {
 	text := "header\n" +
@@ -249,5 +252,52 @@ func TestExtractProducts_AcceptsJoinedMultiPageText(t *testing.T) {
 	got := ExtractProducts(text)
 	if len(got) != 2 {
 		t.Fatalf("ExtractProducts(joined text) returned %d products, want 2: %+v", len(got), got)
+	}
+}
+
+// Trang đuôi thật của đơn 4203523119 (02/12/2026), đúng như extractPageTexts trả về.
+const realTrailerPage = "\n\n\n4203523119\nTrang 2 /\n\nNgười lập đơn hàng(Created By)_______________\nQuản lý ngành hàng(Department Manager)_______________\nQuản lý siêu thị(Store Manager)_______________\nGiám đốc cấp 2(Regional Director)_______________\nNhà cung cấp lưu ý:- Giá mua trên đơn đặt hàng là giá mua chính thức, nếu có chênh lệch so với báo giá thì báo lại nhân viên đặt hàng để điều chỉnh giátrước khi giao hàng.- Vui lòng điền số đơn đặt hàng và mã nhà cung cấp vào hóa đơn và phiếu giao hàng."
+
+func TestIsTrailerPage(t *testing.T) {
+	if !IsTrailerPage(realTrailerPage, "4203523119") {
+		t.Error("real trailer page of the same PO must be recognized")
+	}
+	if IsTrailerPage(realTrailerPage, "4203523250") {
+		t.Error("trailer page of a different PO must not be swallowed")
+	}
+	if IsTrailerPage(realTrailerPage, "") {
+		t.Error("no preceding Winmart PO means no trailer")
+	}
+	firstPage := strings.Replace(realTrailerPage, "Trang 2 /", "Trang 1 /", 1)
+	if IsTrailerPage(firstPage, "4203523119") {
+		t.Error("page 1 is never a trailer")
+	}
+}
+
+// Trang 2 còn dòng hàng (đơn dài) không phải trang đuôi: bỏ qua nó là mất hàng.
+func TestIsTrailerPage_PageWithProductsIsNotATrailer(t *testing.T) {
+	longOrderPage2 := "4203523119\nTrang 2 /\n15\n100234\n8936156731203\n4\nCS\n162,272\n649,088\n"
+	if IsTrailerPage(longOrderPage2, "4203523119") {
+		t.Error("a continuation page with product rows must not be skipped")
+	}
+}
+
+// Khối "Ghi chú" thật (đúng như trích chữ trả về): đầu là họ tên_SĐT_email
+// của người đặt, cuối là mã IN... của hệ thống - cả hai không phải ghi chú.
+func TestParseNote_KeepsOnlyTheRealNote(t *testing.T) {
+	const supplier = "\nNhà cung cấp (Supplier): 0002011398\nTHNN TMDV XNK HÀ THÀNH\n"
+	cases := []struct{ name, block, want string }{
+		{"contact only", "\nNguyễn Quang\nPhi_0396035541_phinq@winmart.m\nasangroup.com IN703361257E", ""},
+		{"contact wrapped in email", "\nHuỳnh Thanh\nXuân_0931333166_xuanht@winma\nrt.masangroup.com IN5A56A20389", ""},
+		{"admin contact", "\nPhạm Thị Đan\n(Admin)_0985291338_danpt@supra\n.masangroup.com IN4F10606A17", ""},
+		{"no contact", "\n IN410EC42A76", ""},
+		{"real note after contact", "\nNguyễn Trọng Tùng\n(Admin)_0855004420_tungnt4@sup\nra.masangroup.com - NSO_CHKT\nINC93CE091A2", "NSO_CHKT"},
+		{"multi-line real note", "\nNguyễn Quang\nPhi_0396035541_phinq@winmart.masangroup.com - Giao trước\n10h sáng\nIN703361257E", "Giao trước 10h sáng"},
+		{"legacy placeholder", "\nNormal Normal", ""},
+	}
+	for _, c := range cases {
+		if got := parseNote("Ghi chú" + c.block + supplier); got != c.want {
+			t.Errorf("%s: parseNote = %q, want %q", c.name, got, c.want)
+		}
 	}
 }

@@ -69,7 +69,30 @@ func lineAfterMarker(lines []string, marker string) (string, bool) {
 // is cut at whichever one the page carries.
 var supplierIDMarker = regexp.MustCompile(`Nhà cung cấp \(Supplier\): (?:0002011398|0002011974)`)
 
-// parseNote mirrors xulydonhang.py:8994-9000 exactly.
+// noteContactPattern matches the buyer contact Winmart prints at the head
+// of every "Ghi chú" block — "<họ tên>_<SĐT>_<email>" — up to the end of
+// the email. The PDF wraps it anywhere, even mid-word ("phinq@winmart.m\n
+// asangroup.com", "tungnt4@sup\nra.masangroup.com"), so line breaks are
+// allowed inside the email. The name before the phone is matched by
+// "everything from the block start", since it wraps too ("Nguyễn Quang\n
+// Phi_0396035541_...").
+var noteContactPattern = regexp.MustCompile(`(?s)^.*?_\+?\d[\d.\s]{7,13}\d_[A-Za-z0-9._%+\-\n]*@[A-Za-z0-9.\-\n]*?\.\n?c\n?o\n?m\b`)
+
+// noteDocCodePattern matches the system document code ("IN8D356FCB1A")
+// that always closes the "Ghi chú" block.
+var noteDocCodePattern = regexp.MustCompile(`\s*\bIN[0-9A-F]{10}\s*$`)
+
+// parseNote returns only the note a Winmart buyer actually wrote (e.g.
+// "NSO_CHKT"). The "Ghi chú" block on real orders always starts with the
+// buyer's "<họ tên>_<SĐT>_<email>" and ends with a system code
+// ("IN410EC42A76"), with any real note in between ("... @supra.masangroup
+// .com - NSO_CHKT\nINC93CE091A2"). Python (xulydonhang.py:8994-9000) only
+// dropped the last line, so the contact landed in column L of nearly
+// every order — the user does not want it there.
+//
+// When the block carries neither the contact nor the system code, it is
+// not the shape above, and the original Python rule (drop the last line,
+// join the rest) still applies.
 func parseNote(text string) string {
 	parts := strings.SplitN(text, "Ghi chú", 2)
 	if len(parts) != 2 {
@@ -83,6 +106,20 @@ func parseNote(text string) string {
 	if block == "" {
 		return ""
 	}
+
+	contact := noteContactPattern.FindStringIndex(block)
+	docCode := noteDocCodePattern.FindStringIndex(block)
+	if contact != nil || docCode != nil {
+		if docCode != nil {
+			block = block[:docCode[0]]
+		}
+		if contact != nil {
+			block = block[contact[1]:]
+		}
+		note := strings.Join(strings.Fields(block), " ")
+		return strings.TrimSpace(strings.TrimLeft(note, "-–_:;, "))
+	}
+
 	// Split on newlines, drop the LAST line (Python's `.splitlines()[:-1]`),
 	// then join the rest with spaces. If only 0 or 1 line remains after
 	// trimming, dropping the last line yields an empty slice and this
@@ -235,4 +272,35 @@ func ExtractProducts(text string) []Product {
 		})
 	}
 	return products
+}
+
+var continuationPagePattern = regexp.MustCompile(`(?m)^\s*Trang\s+0*([2-9]|[1-9]\d+)\s*/`)
+
+// IsTrailerPage reports whether text is the trailing page Winmart's PO
+// layout spills onto after the order itself (first seen on real 2-page
+// orders, 01-02/12/2026): it repeats the PO number, says "Trang 2 /", and
+// carries only the supplier notes ("Nhà cung cấp lưu ý") and, sometimes,
+// the signature block — no Winmart identify marker and no product rows.
+// The shared dispatch loop used to report it as an unrecognized page,
+// which made Outlook auto-intake park the whole file in "chờ xử lý" even
+// though page 1 had already been written and pushed.
+//
+// poNumber is the PO of the Winmart page right before this one in the same
+// file; requiring the same PO keeps a stray page from some other document
+// from being swallowed. A continuation page that DOES carry product rows
+// (a long order) is not a trailer: it returns false so the page still
+// fails loudly instead of its products being dropped.
+func IsTrailerPage(text, poNumber string) bool {
+	poNumber = strings.TrimSpace(poNumber)
+	if poNumber == "" || !continuationPagePattern.MatchString(text) {
+		return false
+	}
+	hasPO := false
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) == poNumber {
+			hasPO = true
+			break
+		}
+	}
+	return hasPO && len(ExtractProducts(text)) == 0
 }

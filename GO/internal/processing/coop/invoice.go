@@ -256,3 +256,15 @@ var coopfoodShipToPattern = regexp.MustCompile(`^\d+\s*-\s*C\s*F(\s|$)`)
 func ShipToIsCoopfood(shipTo string) bool {
 	return coopfoodShipToPattern.MatchString(strings.TrimSpace(shipTo))
 }
+
+var nonAlnumPattern = regexp.MustCompile(`[^A-Z0-9]+`)
+
+// ShipToIsCoopXtra reports whether an ExtractShipTo value is a Co-opXtra
+// store's ("Co-opXtra Linh Trung"). Co-opXtra đi chung hệ thống COOPMART
+// (cùng MaKH, cùng CTKM, cột L vẫn ghi COOPMART) — chỉ dòng tiêu đề cột S
+// phải ghi Coop Xtra để kế toán phân biệt hóa đơn. Bỏ hết dấu câu/khoảng
+// trắng trước khi so vì trích chữ PDF đôi khi chèn khoảng trắng giữa từ
+// ("Co. opMar t Cai Lay").
+func ShipToIsCoopXtra(shipTo string) bool {
+	return strings.Contains(nonAlnumPattern.ReplaceAllString(strings.ToUpper(shipTo), ""), "COOPXTRA")
+}

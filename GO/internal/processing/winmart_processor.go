@@ -149,19 +149,13 @@ func (p *RealProcessor) processWinmartSegment(filePath string, realPageNum int, 
 		descriptionPO = fmt.Sprintf("%s - %s", poNumber, note)
 	}
 	description := fmt.Sprintf("WINMART PO%s", descriptionPO)
-	// The header row's S column (xulydonhang.py:4275) re-splits the
-	// note-appended po_number on the first "-" and keeps only what's
-	// before it — for a real Winmart PO number (always plain digits,
-	// confirmed during planning) this recovers the original po_number
-	// EXCEPT for a trailing space left over from the " - <note>"
-	// separator (e.g. "4194002858 ", not "4194002858") — Python's own
-	// `.split('-')[0]` has this exact same imprecision, so it is
-	// faithfully reproduced here, not "fixed" to trim it or to just
-	// reuse the original po_number directly. If a future PO number ever
-	// contains a literal "-" itself, this would also truncate early,
-	// again matching Python's own behavior exactly (not something to
-	// guard against here).
-	headerProductName := fmt.Sprintf("WINMART PO%s", strings.SplitN(descriptionPO, "-", 2)[0])
+	// The header row's S column is just the PO. Python (xulydonhang.py:
+	// 4275) re-split the note-appended po_number on the first "-", which
+	// left a trailing space ("WINMART PO4194002858 ") whenever a note was
+	// present; once notes stopped carrying the buyer contact (parseNote),
+	// that space would only show up on the few orders with a real note,
+	// so the original PO is used directly instead.
+	headerProductName := fmt.Sprintf("WINMART PO%s", poNumber)
 
 	var rows []excelwriter.Row
 	rows = append(rows, excelwriter.Row{

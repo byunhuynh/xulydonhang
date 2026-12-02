@@ -19,6 +19,7 @@ import (
 	"order-processor/internal/processing/productdata"
 	"order-processor/internal/processing/vendor"
 	"order-processor/internal/processing/warehouse"
+	"order-processor/internal/processing/winmart"
 )
 
 // PricingSource abstracts fetching a vendor's price/promotion data for
@@ -152,7 +153,13 @@ func (p *RealProcessor) process(ctx context.Context, filePath string, emit func(
 	}
 
 	var rows []OrderRow
+	// PO của trang Winmart ngay trước, để nhận ra trang đuôi của nó (xem
+	// winmart.IsTrailerPage). Reset ở mọi trang khác để chỉ trang liền sau
+	// mới được bỏ qua.
+	prevWinmartPO := ""
 	for pageIdx, text := range pageTexts {
+		winmartPOBefore := prevWinmartPO
+		prevWinmartPO = ""
 		pageLabel := fmt.Sprintf("%d/%d", pageIdx+1, len(pageTexts))
 		physicalPage := pageNumbers[pageIdx]
 
@@ -262,6 +269,9 @@ func (p *RealProcessor) process(ctx context.Context, filePath string, emit func(
 			if improved, wErr := extractWinmartPageTextFromFile(filePath, pageNumbers[pageIdx]-1); wErr == nil && improved != "" {
 				winmartText = improved
 			}
+			// Ghi nhớ PO kể cả khi trang này lỗi: trang đuôi không được đẻ
+			// thêm một dòng lỗi thứ hai cho cùng một đơn.
+			prevWinmartPO, _, _, _, _ = winmart.ParseOrderInfo(winmartText)
 			row, err := p.processWinmartSegment(filePath, pageNumbers[pageIdx], winmartText, pageLabel)
 			if err != nil {
 				rows = append(rows, emitIdentifiedOrderRow(emit, filePath, fmt.Sprintf("page:%d:segment:1", physicalPage), OrderRow{
@@ -339,6 +349,17 @@ func (p *RealProcessor) process(ctx context.Context, filePath string, emit func(
 			rows = append(rows, emitIdentifiedOrderRow(emit, filePath, fmt.Sprintf("page:%d:segment:1", physicalPage), row))
 
 		default:
+			// Trang đuôi của đơn Winmart ngay trước (chỉ lặp số PO + lưu ý
+			// NCC/chữ ký, không có dòng hàng): không phải đơn, bỏ qua thay
+			// vì báo lỗi - nếu không, tự nhận mail sẽ giữ cả file trong
+			// "chờ xử lý" dù trang 1 đã ghi sổ và push MISA xong.
+			if v == "" && winmart.IsTrailerPage(text, winmartPOBefore) {
+				if p.LogFunc != nil {
+					p.LogFunc(fmt.Sprintf("ℹ️ Bỏ qua trang %s của %s: trang đuôi đơn Winmart %s (không có dòng hàng)",
+						pageLabel, filepath.Base(filePath), winmartPOBefore))
+				}
+				continue
+			}
 			reason := "không nhận diện được nhà cung cấp"
 			if v != "" {
 				reason = "nhà cung cấp " + v + " chưa được hỗ trợ"
@@ -440,12 +461,20 @@ func (p *RealProcessor) processSegment(filePath string, realPageNum int, text, p
 		description += " - " + notes
 	}
 
+	// Cột S dòng tiêu đề: đơn Co-opXtra vẫn là hệ thống COOPMART (giá,
+	// CTKM, cột L giữ nguyên), nhưng tên hàng phải ghi Coop Xtra để hóa
+	// đơn không hiện là Coopmart.
+	noteTitle := fmt.Sprintf("%s PO%s", system, info.PONumber)
+	if system == "COOPMART" && coop.ShipToIsCoopXtra(shipTo) {
+		noteTitle = fmt.Sprintf("%s PO%s", coopXtraTitle, info.PONumber)
+	}
+
 	var rows []excelwriter.Row
 	rows = append(rows, excelwriter.Row{
 		EntryDate: entryDate, DebtDays: coopDebtDays, OrderNumber: orderNumber(info.PONumber),
 		Status: "Chưa thực hiện", CancelDate: cancelDate, ShipTo: shipTo, CustomerCode: customerCode,
 		Description: description, Warehouse: warehouse, VATPercent: 8, RegionCode: region,
-		StatCode: statCode, IsNoteRow: true, ProductName: fmt.Sprintf("%s PO%s", system, info.PONumber),
+		StatCode: statCode, IsNoteRow: true, ProductName: noteTitle,
 	})
 
 	saigia := 0
@@ -692,6 +721,9 @@ func (p *RealProcessor) processSegment(filePath string, realPageNum int, text, p
 		SkuLog:     skuLog, PriceMismatchCount: saigia, PriceMismatchDetails: mismatchDetails,
 	}, nil
 }
+
+// coopXtraTitle thay "COOPMART" ở cột S dòng tiêu đề của đơn Co-opXtra.
+const coopXtraTitle = "COOP XTRA"
 
 // orderNumber mirrors write_to_dondathang's order-number field: it
 // always uses the literal vendor code "COOP" (the string

@@ -104,6 +104,26 @@ func TestExtractShipTo_EmptyWhenNeitherFormMatches(t *testing.T) {
 	}
 }
 
+func TestShipToIsCoopXtra(t *testing.T) {
+	cases := []struct {
+		shipTo string
+		want   bool
+	}{
+		{"Co-opXtra Linh Trung", true},
+		{"Co-opXtra Pham Van Dong", true},
+		{"Co-op Xt ra Tan Phong", true},
+		{"CO.OPXTRA THU DUC", true},
+		{"Co.opMart Nha Trang", false},
+		{"02231-CF DOC LAP 93", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		if got := ShipToIsCoopXtra(c.shipTo); got != c.want {
+			t.Errorf("ShipToIsCoopXtra(%q) = %v, want %v", c.shipTo, got, c.want)
+		}
+	}
+}
+
 // Mẫu lấy từ Ship To thật của PDF lưu trữ: cửa hàng Coopfood luôn in
 // "<mã cửa hàng>-CF <tên>", Coopmart/Co-opXtra in tên chuỗi.
 func TestShipToIsCoopfood(t *testing.T) {
