@@ -18,6 +18,10 @@ type CollectResult struct {
 	// giờ (ErrMailboxTimeout). Lời gọi COM có thể vẫn chạy xong và đánh dấu
 	// đọc, nên file được GIỮ trên đĩa nhưng không vào Batch.Files.
 	Uncertain []string
+	// ZipProblems: file .zip đính kèm không lấy được file đơn nào. File nén
+	// được giữ trên đĩa (không vào Batch.Files) để người gọi đưa vào chờ xử
+	// lý; mail vẫn được đánh dấu đọc như thường.
+	ZipProblems []ZipProblem
 }
 
 // safeName thay ký tự cấm của Windows để tên file luôn tạo được.
@@ -55,6 +59,7 @@ func removeAll(paths []string) {
 func BatchID(now time.Time) string { return now.Format("20060102-150405") }
 
 // Collect lưu file hợp lệ của các mail chưa đọc vào orderDir/Outlook/<ngày>/
+// (file .zip được giải nén, chỉ lấy file hợp lệ bên trong - xem extractZip)
 // rồi đánh dấu đọc từng mail ngay sau khi file của mail đó đã lưu xong.
 // Lưu hoặc đánh dấu hỏng thì xoá file dở của mail đó và để mail chưa đọc,
 // lần sau thử lại mà không sinh file trùng; riêng MarkRead quá giờ thì giữ
@@ -79,29 +84,58 @@ func Collect(mb Mailbox, orderDir string, now time.Time, valid func(name string)
 
 	for _, m := range mails {
 		var saved []string
+		var problems []ZipProblem // file .zip giữ lại để đưa vào chờ xử lý
 		var failure error
+		// cleanup xoá mọi file của mail này, kể cả file nén giữ lại.
+		cleanup := func() {
+			removeAll(saved)
+			for _, pr := range problems {
+				_ = os.Remove(pr.File)
+			}
+		}
 		for _, a := range m.Attachments {
-			if !valid(a.FileName) {
+			zipped := isZip(a.FileName)
+			if !zipped && !valid(a.FileName) {
 				continue
 			}
 			if failure = os.MkdirAll(dir, 0o755); failure != nil {
 				break
 			}
 			dst := uniquePath(dir, prefix+safeName(a.FileName))
-			// thêm dst trước khi lưu: file ghi dở cũng phải bị xoá khi lỗi
-			saved = append(saved, dst)
+			if !zipped {
+				// thêm dst trước khi lưu: file ghi dở cũng phải bị xoá khi lỗi
+				saved = append(saved, dst)
+				if failure = mb.SaveAttachment(m.EntryID, a.Index, dst); failure != nil {
+					break
+				}
+				continue
+			}
+			// File nén: lưu, giải nén file đơn bên trong, rồi bỏ file nén.
 			if failure = mb.SaveAttachment(m.EntryID, a.Index, dst); failure != nil {
+				_ = os.Remove(dst)
 				break
 			}
+			inner, problem, err := extractZip(dst, dir, prefix, valid)
+			if err != nil {
+				_ = os.Remove(dst)
+				failure = fmt.Errorf("giải nén %s: %w", a.FileName, err)
+				break
+			}
+			if problem != "" {
+				problems = append(problems, ZipProblem{File: dst, Reason: problem})
+				continue
+			}
+			_ = os.Remove(dst)
+			saved = append(saved, inner...)
 		}
 		if failure != nil {
-			removeAll(saved)
+			cleanup()
 			res.Errors = append(res.Errors, fmt.Sprintf("%s: lưu file đính kèm lỗi: %v", m.Subject, failure))
 			continue
 		}
 		if onSaved != nil && len(saved) > 0 {
 			if err := onSaved(m.EntryID, saved); err != nil {
-				removeAll(saved)
+				cleanup()
 				res.Errors = append(res.Errors, fmt.Sprintf("%s: ghi sổ lô lỗi, để mail chưa đọc: %v", m.Subject, err))
 				continue
 			}
@@ -110,12 +144,19 @@ func Collect(mb Mailbox, orderDir string, now time.Time, valid func(name string)
 			if errors.Is(err, ErrMailboxTimeout) {
 				// Không xoá: nếu mail rốt cuộc vẫn bị đánh dấu đọc thì file này là bản duy nhất.
 				res.Uncertain = append(res.Uncertain, saved...)
+				for _, pr := range problems {
+					res.Uncertain = append(res.Uncertain, pr.File)
+				}
 				res.Errors = append(res.Errors, fmt.Sprintf("%s: đánh dấu đã đọc quá giờ, chưa rõ đã đọc chưa — giữ file để kiểm tra: %v", m.Subject, err))
 				continue
 			}
-			removeAll(saved)
+			cleanup()
 			res.Errors = append(res.Errors, fmt.Sprintf("%s: đánh dấu đã đọc lỗi: %v", m.Subject, err))
 			continue
+		}
+		res.ZipProblems = append(res.ZipProblems, problems...)
+		if len(saved) == 0 && len(problems) > 0 {
+			continue // file nén lỗi đã được báo qua ZipProblems
 		}
 		if len(saved) == 0 {
 			res.NoAttachment = append(res.NoAttachment, m)

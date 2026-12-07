@@ -264,3 +264,27 @@ func isZeroKingfoodPrice(price string) bool {
 	value, err := strconv.ParseFloat(price, 64)
 	return err == nil && value == 0
 }
+
+var trailerPagePattern = regexp.MustCompile(`(?m)^\s*Page\s+0*([2-9]|[1-9]\d+)\s*/\s*\d+\s*$`)
+
+// IsTrailerPage reports whether text is the trailing page of a Kingfood PO
+// (first seen on a real 2-page order, 05/12/2026): "Page 2 / 2", the
+// warehouse rules for suppliers ("LƯU Ý CHUNG DÀNH CHO NCC ...") and the
+// signature boxes — no Kingfood identify marker, no PO number, no product
+// table. The dispatch loop only asks this for the page right after a
+// Kingfood page. A continuation page that still carries a PO number or
+// product rows is not a trailer, so it keeps failing loudly instead of
+// losing products.
+func IsTrailerPage(text string) bool {
+	normalized := normalizeTabs(text)
+	if !trailerPagePattern.MatchString(normalized) {
+		return false
+	}
+	if !strings.Contains(normalized, "LƯU Ý CHUNG") && !strings.Contains(normalized, "Nhà cung cấp ký xác nhận") {
+		return false
+	}
+	if valueAfterLabel(splitNonEmptyLines(normalized), "PO Number:") != "" {
+		return false
+	}
+	return len(ExtractProducts(text)) == 0
+}

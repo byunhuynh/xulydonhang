@@ -452,6 +452,11 @@ func (a *App) intakeTick() {
 		a.intakeLog(fmt.Sprintf("📭 Mail \"%s\" (%s) không có file đơn hợp lệ — đã đánh dấu đọc", m.Subject, m.Sender))
 	}
 	a.logIntakeErrors(res.Errors)
+	// File .zip không lấy được đơn nào (hỏng, có mật khẩu, không có file
+	// đơn bên trong): mail đã đọc, nên phải nằm ở chờ xử lý cho người xem.
+	for _, zp := range res.ZipProblems {
+		a.pendIntakeFiles([]string{zp.File}, filepath.Base(zp.File)+": "+zp.Reason, now)
+	}
 	if len(res.Uncertain) > 0 {
 		a.pendIntakeFiles(res.Uncertain, reasonIntakeUncertain, now)
 	}

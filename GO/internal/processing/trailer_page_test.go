@@ -43,3 +43,26 @@ func TestRealProcessor_WinmartTrailerPageIsSkipped(t *testing.T) {
 		})
 	}
 }
+
+// Đơn Kingfood thật 2 trang (05/12/2026): trang 2 chỉ có "Page 2 / 2", lưu ý
+// giao nhận cho NCC và ô ký xác nhận - cùng lỗi "chờ xử lý" như Winmart.
+func TestRealProcessor_KingfoodTrailerPageIsSkipped(t *testing.T) {
+	store, err := productdata.Load("../../../data.xlsx")
+	if err != nil {
+		t.Fatalf("failed loading production data.xlsx: %v", err)
+	}
+	excelPath := filepath.Join(t.TempDir(), "dondathang.xlsx")
+	copyFile(t, "excelwriter/testdata/dondathang.xlsx", excelPath)
+	rp := &RealProcessor{Store: store, Pricing: loadFrozenKingfoodPricingSource(t), ExcelPath: excelPath}
+
+	rows, err := rp.Process(context.Background(), filepath.Join("kingfood", "testdata", "realpdfs", "PO1002730837-2trang.pdf"))
+	if err != nil {
+		t.Fatalf("Process returned error: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("got %d result rows, want 1 (trailer page must not add a row): %+v", len(rows), rows)
+	}
+	if rows[0].StatusKind == StatusKindFailed || len(rows[0].ExcelRows) == 0 {
+		t.Fatalf("row = %q (PO %q), want page 1 processed and written", rows[0].Status, rows[0].PO)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"order-processor/internal/driveupload"
 	"order-processor/internal/processing/coop"
 	"order-processor/internal/processing/excelwriter"
+	"order-processor/internal/processing/kingfood"
 	"order-processor/internal/processing/kingkong"
 	"order-processor/internal/processing/manualentry"
 	"order-processor/internal/processing/osifood"
@@ -153,13 +154,13 @@ func (p *RealProcessor) process(ctx context.Context, filePath string, emit func(
 	}
 
 	var rows []OrderRow
-	// PO của trang Winmart ngay trước, để nhận ra trang đuôi của nó (xem
-	// winmart.IsTrailerPage). Reset ở mọi trang khác để chỉ trang liền sau
-	// mới được bỏ qua.
-	prevWinmartPO := ""
+	// Nhà cung cấp (và PO, với Winmart) của trang ngay trước, để nhận ra
+	// trang đuôi của nó (xem isTrailerPage). Reset ở mọi trang để chỉ trang
+	// liền sau mới được bỏ qua.
+	prevVendor, prevWinmartPO := "", ""
 	for pageIdx, text := range pageTexts {
-		winmartPOBefore := prevWinmartPO
-		prevWinmartPO = ""
+		vendorBefore, winmartPOBefore := prevVendor, prevWinmartPO
+		prevVendor, prevWinmartPO = "", ""
 		pageLabel := fmt.Sprintf("%d/%d", pageIdx+1, len(pageTexts))
 		physicalPage := pageNumbers[pageIdx]
 
@@ -243,6 +244,7 @@ func (p *RealProcessor) process(ctx context.Context, filePath string, emit func(
 			rows = append(rows, emitIdentifiedOrderRow(emit, filePath, fmt.Sprintf("page:%d:segment:1", physicalPage), row))
 
 		case "Kingfood":
+			prevVendor = "Kingfood"
 			row, err := p.processKingfoodSegment(filePath, pageNumbers[pageIdx], text, pageLabel)
 			if err != nil {
 				rows = append(rows, emitIdentifiedOrderRow(emit, filePath, fmt.Sprintf("page:%d:segment:1", physicalPage), OrderRow{
@@ -271,6 +273,7 @@ func (p *RealProcessor) process(ctx context.Context, filePath string, emit func(
 			}
 			// Ghi nhớ PO kể cả khi trang này lỗi: trang đuôi không được đẻ
 			// thêm một dòng lỗi thứ hai cho cùng một đơn.
+			prevVendor = "Winmart"
 			prevWinmartPO, _, _, _, _ = winmart.ParseOrderInfo(winmartText)
 			row, err := p.processWinmartSegment(filePath, pageNumbers[pageIdx], winmartText, pageLabel)
 			if err != nil {
@@ -349,14 +352,15 @@ func (p *RealProcessor) process(ctx context.Context, filePath string, emit func(
 			rows = append(rows, emitIdentifiedOrderRow(emit, filePath, fmt.Sprintf("page:%d:segment:1", physicalPage), row))
 
 		default:
-			// Trang đuôi của đơn Winmart ngay trước (chỉ lặp số PO + lưu ý
-			// NCC/chữ ký, không có dòng hàng): không phải đơn, bỏ qua thay
-			// vì báo lỗi - nếu không, tự nhận mail sẽ giữ cả file trong
-			// "chờ xử lý" dù trang 1 đã ghi sổ và push MISA xong.
-			if v == "" && winmart.IsTrailerPage(text, winmartPOBefore) {
+			// Trang đuôi của đơn ngay trước (Winmart: lặp số PO + lưu ý
+			// NCC/chữ ký; Kingfood: "Page 2 / 2" + lưu ý giao nhận/ký xác
+			// nhận - đều không có dòng hàng): không phải đơn, bỏ qua thay vì
+			// báo lỗi - nếu không, tự nhận mail sẽ giữ cả file trong "chờ xử
+			// lý" dù trang 1 đã ghi sổ và push MISA xong.
+			if v == "" && isTrailerPage(text, vendorBefore, winmartPOBefore) {
 				if p.LogFunc != nil {
-					p.LogFunc(fmt.Sprintf("ℹ️ Bỏ qua trang %s của %s: trang đuôi đơn Winmart %s (không có dòng hàng)",
-						pageLabel, filepath.Base(filePath), winmartPOBefore))
+					p.LogFunc(fmt.Sprintf("ℹ️ Bỏ qua trang %s của %s: trang đuôi đơn %s (không có dòng hàng)",
+						pageLabel, filepath.Base(filePath), vendorBefore))
 				}
 				continue
 			}
@@ -372,6 +376,18 @@ func (p *RealProcessor) process(ctx context.Context, filePath string, emit func(
 	}
 
 	return rows, nil
+}
+
+// isTrailerPage asks the vendor of the page right before (prevVendor) whether
+// this unrecognized page is just that order's trailing notes page.
+func isTrailerPage(text, prevVendor, prevWinmartPO string) bool {
+	switch prevVendor {
+	case "Winmart":
+		return winmart.IsTrailerPage(text, prevWinmartPO)
+	case "Kingfood":
+		return kingfood.IsTrailerPage(text)
+	}
+	return false
 }
 
 func emitRows(emit func(OrderRow), rows []OrderRow) {

@@ -803,3 +803,32 @@ func TestSafeIntakeTick_PanicRecoversStuckBatchExceptInFlight(t *testing.T) {
 		t.Errorf("LastError = %q", st.LastError)
 	}
 }
+
+// File .zip đính kèm không giải nén được (fake ghi "x", không phải zip):
+// mail vẫn đánh dấu đọc nên file nén phải vào chờ xử lý kèm lý do, không
+// được nằm im trong thư mục Outlook.
+func TestIntakeTick_BadZipGoesToPending(t *testing.T) {
+	h := newIntakeHarness(t, enabledOutlook())
+	h.mailbox = &fakeIntakeMailbox{
+		mails: []outlookintake.Mail{{EntryID: "z", Subject: "Đơn nén", Attachments: []outlookintake.Attachment{{Index: 1, FileName: "don.zip"}}}},
+	}
+
+	h.app.intakeTick()
+
+	if len(h.events("intake:batch")) != 0 {
+		t.Error("có lô dù file nén không có đơn nào")
+	}
+	pend := filepath.Join(h.app.orderDir, outlookintake.PendingDirName)
+	reasons, err := os.ReadFile(filepath.Join(pend, outlookintake.ReasonFileName))
+	if err != nil {
+		t.Fatalf("không có _lý do.txt: %v", err)
+	}
+	if !strings.Contains(string(reasons), "don.zip") || !strings.Contains(string(reasons), "file nén hỏng") {
+		t.Errorf("_lý do.txt = %q", reasons)
+	}
+	for _, l := range h.logs() {
+		if strings.Contains(l, "không có file đơn hợp lệ — đã đánh dấu đọc") {
+			t.Errorf("mail có file nén lỗi bị báo nhầm là không đính kèm: %q", l)
+		}
+	}
+}

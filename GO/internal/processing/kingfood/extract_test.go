@@ -1,6 +1,9 @@
 package kingfood
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseOrderInfo_ExtractsRealSampleFields(t *testing.T) {
 	// Text shape mirrors this repo's OWN extractPageTexts output against
@@ -293,5 +296,23 @@ func TestExtractProducts_NoEndMarkerReturnsEmpty(t *testing.T) {
 	products := ExtractProducts("Khu\tvực\n1\n8936156732620\nsome text with no end marker\n")
 	if products != nil {
 		t.Errorf("ExtractProducts = %v, want nil", products)
+	}
+}
+
+// Trang 2 thật của đơn PO1002730837 (05/12/2026), rút gọn phần lưu ý ở giữa.
+const realTrailerPage = "\nPage\t2\t/\t2\nLƯU\tÝ\tCHUNG\tDÀNH\tCHO\tNCC\tKHI\tGIAO\t-\tNHẬN\tTẠI\tCÁC\tKHO:\n-\tGiao\thàng\tđúng\tthời\tgian\tđã\tcam\tkết.\nLƯU\tÝ:\n-\tĐề\tnghị\tNCC\tgiao\thàng\tkèm\ttheo\tĐơn\tđặt\thàng\tnày\tvà\thóa\tđơn\tGTGT.\naccounting@kingfoodmart.com\nNhà\tcung\tcấp\tký\txác\tnhận:\n\t\nGhi\trõ\thọ\tvà\ttên:\n\t\nSố\tđiện\tthoại:\n\t\nNgày\tgiao\thàng:\nNhân\tviên\tnhận\thàng:"
+
+func TestIsTrailerPage(t *testing.T) {
+	if !IsTrailerPage(realTrailerPage) {
+		t.Error("real Kingfood trailer page must be recognized")
+	}
+	if IsTrailerPage(strings.Replace(realTrailerPage, "Page\t2\t/\t2", "Page\t1\t/\t2", 1)) {
+		t.Error("page 1 is never a trailer")
+	}
+	if IsTrailerPage(strings.Replace(realTrailerPage, "LƯU\tÝ\tCHUNG", "PO\tNumber:\nPO1002730837\nLƯU\tÝ\tCHUNG", 1)) {
+		t.Error("a page carrying a PO number is not a trailer")
+	}
+	if IsTrailerPage("\nPage\t2\t/\t2\nsomething else entirely") {
+		t.Error("a page without the supplier-notes block is not a trailer")
 	}
 }
