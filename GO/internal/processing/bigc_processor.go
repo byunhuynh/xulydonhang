@@ -584,16 +584,10 @@ func (p *RealProcessor) processBigcStorePage(storePageText string, priceList []b
 		// still create their gift rows when the PO price differs.
 		for i, promoPart := range strings.Split(khuyenmai, "|") {
 			promoPart = strings.TrimSpace(promoPart)
-			bonusQty := qtyOrdPcs
+			bonusQty, isBuyGet := promoGiftQty(promoPart, qtyOrdPcs)
 			bonusBarcode := strings.Join(p.Store.FindSkusMentioned(promoPart), ", ")
-			if xm := xPlus1Pattern.FindStringSubmatch(promoPart); xm != nil {
-				x, _ := strconv.Atoi(xm[1])
-				if bonusBarcode == "" {
-					bonusBarcode = barcode
-				}
-				if x >= 2 {
-					bonusQty = math.Floor(qtyOrdPcs / float64(x))
-				}
+			if isBuyGet && bonusBarcode == "" {
+				bonusBarcode = barcode
 			}
 			if bonusBarcode == "" {
 				continue

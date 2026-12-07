@@ -126,3 +126,28 @@ func TestCloseEnough_AbsoluteOneDongTolerance(t *testing.T) {
 		})
 	}
 }
+
+// "12 + 4" (mua 12 tặng 4) từng bị coi như tặng đủ số lượng mua, vì bản
+// Python chỉ hiểu "X+1". Ô thật: sheet COOP, cột "Riêng Coop QN 01/12-31/12".
+func TestPromoGiftQty(t *testing.T) {
+	cases := []struct {
+		part   string
+		qty    float64
+		want   float64
+		wantOK bool
+	}{
+		{" 12 + 4  NG Túi 2.1L TP30244_02{KM Giao Rời - Che Barcode}", 12, 4, true},
+		{" 12 + 4  NG Túi 2.1L TP30244_02", 30, 8, true},
+		{" 12 + 4  NG Túi 2.1L TP30244_02", 11, 0, true},
+		{"1+1 {KM Bó Kèm - Che Barcode} ", 7, 7, true},
+		{"CF 2+1 tặng NLS 1L TP30565", 7, 3, true},
+		{"Giảm 20% + tặng NLS 1L TP30565", 7, 7, false},
+		{"Giảm 10 + 5%", 7, 7, false},
+	}
+	for _, c := range cases {
+		got, ok := promoGiftQty(c.part, c.qty)
+		if got != c.want || ok != c.wantOK {
+			t.Errorf("promoGiftQty(%q, %v) = %v, %v; want %v, %v", c.part, c.qty, got, ok, c.want, c.wantOK)
+		}
+	}
+}

@@ -126,9 +126,31 @@ func (f *leftmostPromoFallback) apply(matched bool, promo, column *string, price
 // gift.
 const promoGiftOnMismatchRule = "per-item gift rows are built even on a price mismatch"
 
-// xPlus1Pattern mirrors the "(\d+)\s*\+\s*1" match inside
-// write_to_dondathang's promo-bonus-quantity logic.
-var xPlus1Pattern = regexp.MustCompile(`(\d+)\s*\+\s*1`)
+// buyGetPattern matches a "mua X tặng Y" promo written "X+Y" ("1+1",
+// "2+1", "12 + 4"). Python (write_to_dondathang) only knew "X+1"
+// (`(\d+)\s*\+\s*1`), so "12 + 4 NG Túi 2.1L TP30244_02" (sheet COOP,
+// "Riêng Coop QN 01/12-31/12") fell back to gifting the full ordered
+// quantity — 12 bags for 12 bought instead of 4.
+var buyGetPattern = regexp.MustCompile(`\b(\d+)\s*\+\s*(\d+)\b`)
+
+// promoGiftQty returns how many gift units a promo part gives for qty
+// bought, and whether the part is written as "X+Y" at all: floor(qty/X)*Y.
+// ok=false (no "X+Y", or a percentage like "10+5%") leaves the caller's
+// default — the gift quantity equals qty.
+func promoGiftQty(promoPart string, qty float64) (gift float64, ok bool) {
+	for _, loc := range buyGetPattern.FindAllStringSubmatchIndex(promoPart, -1) {
+		if rest := promoPart[loc[1]:]; strings.HasPrefix(strings.TrimSpace(rest), "%") {
+			continue
+		}
+		buy, _ := strconv.Atoi(promoPart[loc[2]:loc[3]])
+		get, _ := strconv.Atoi(promoPart[loc[4]:loc[5]])
+		if buy <= 0 || get <= 0 {
+			continue
+		}
+		return math.Floor(qty/float64(buy)) * float64(get), true
+	}
+	return qty, false
+}
 
 // regionInfo mirrors write_to_dondathang's warehouse/region branching:
 // customer codes starting with "MB" (Miền Bắc) map to the Hà Nội
@@ -281,20 +303,13 @@ func buildPromoBonusRow(store *productdata.Store, promoPart string, product coop
 	entryDate, cancelDate, shipTo, customerCode, description, warehouse, region, statCode, orderNumber string,
 ) (row excelwriter.Row, mainRowNote string, mainRowBundleSku string, added bool) {
 	skus := store.FindSkusMentioned(promoPart)
-	bonusMatch := xPlus1Pattern.FindStringSubmatch(promoPart)
-	bonusQty := product.Qty
+	bonusQty, isBuyGet := promoGiftQty(promoPart, product.Qty)
 	bonusSku := ""
 	if len(skus) > 0 {
 		bonusSku = strings.Join(skus, ", ")
 	}
-	if bonusMatch != nil {
-		x, _ := strconv.Atoi(bonusMatch[1])
-		if bonusSku == "" {
-			bonusSku = product.Barcode
-		}
-		if x >= 2 {
-			bonusQty = math.Floor(bonusQty / float64(x))
-		}
+	if isBuyGet && bonusSku == "" {
+		bonusSku = product.Barcode
 	}
 	if bonusSku == "" {
 		return excelwriter.Row{}, "", "", false
