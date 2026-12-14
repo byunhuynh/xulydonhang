@@ -378,3 +378,16 @@ func TestIdentify_RecognizesMrdiyByIssuerTaxCode(t *testing.T) {
 		})
 	}
 }
+
+// Farmers' Market: mã NCC V0001626 in trên PO thật PO-125160 (10/12/2026).
+func TestIdentify_RecognizesFarmerBySupplierCode(t *testing.T) {
+	cases := []struct{ name, text, want string }{
+		{"real order", "CÔNG TY TNHH THƯƠNG MẠI LARIA - FARMERS' MARKET\nĐƠN MUA HÀNG\nMã NCC:V0001626\nTên NCC:CÔNG TY TNHH TMDV XNK HÀ THÀNH", "Farmer"},
+		{"other supplier code", "Mã NCC:V00016260", ""},
+	}
+	for _, c := range cases {
+		if got := Identify(c.text); got != c.want {
+			t.Errorf("%s: Identify = %q, want %q", c.name, got, c.want)
+		}
+	}
+}

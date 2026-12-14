@@ -351,6 +351,17 @@ func (p *RealProcessor) process(ctx context.Context, filePath string, emit func(
 			}
 			rows = append(rows, emitIdentifiedOrderRow(emit, filePath, fmt.Sprintf("page:%d:segment:1", physicalPage), row))
 
+		case farmerSystem:
+			row, err := p.processFarmerSegment(filePath, pageNumbers[pageIdx], text, pageLabel)
+			if err != nil {
+				rows = append(rows, emitIdentifiedOrderRow(emit, filePath, fmt.Sprintf("page:%d:segment:1", physicalPage), OrderRow{
+					FileName: filepath.Base(filePath), Page: pageLabel, System: farmerSystem,
+					Status: fmt.Sprintf("%s - %v", StatusFailed, err), StatusKind: StatusKindFailed,
+				}))
+				continue
+			}
+			rows = append(rows, emitIdentifiedOrderRow(emit, filePath, fmt.Sprintf("page:%d:segment:1", physicalPage), row))
+
 		default:
 			// Trang đuôi của đơn ngay trước (Winmart: lặp số PO + lưu ý
 			// NCC/chữ ký; Kingfood: "Page 2 / 2" + lưu ý giao nhận/ký xác

@@ -96,6 +96,10 @@ var (
 	// than matched bare, since five digits on their own turn up inside
 	// barcodes and amounts on other vendors' pages.
 	osifoodPattern = regexp.MustCompile(`ĐƠN ĐẶT HÀNG NCC\s*00758\b`)
+	// Farmers' Market (CÔNG TY TNHH THƯƠNG MẠI LARIA): mã nhà cung cấp
+	// Farmer cấp cho mình, đúng dấu hiệu identify_vendor của Python
+	// ("Mã NCC:V0001626").
+	farmerPattern = regexp.MustCompile(`Mã NCC\s*:\s*V0001626\b`)
 )
 
 // Identify tries to recognize which retail vendor produced this
@@ -142,6 +146,10 @@ func Identify(text string) string {
 	}
 	if bhxPattern.MatchString(cleaned) {
 		return "BHX"
+	}
+	// Python đặt Farmer ngay sau BHX (BC Mart ở giữa chưa port).
+	if farmerPattern.MatchString(cleaned) {
+		return "Farmer"
 	}
 	if maxidiPattern.MatchString(cleaned) {
 		return "Maxidi"

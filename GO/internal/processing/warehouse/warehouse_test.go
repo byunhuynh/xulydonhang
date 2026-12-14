@@ -13,7 +13,7 @@ func TestBranches_CoverEveryVendorSlotExactlyOnce(t *testing.T) {
 		}
 		seen[b.Key] = true
 	}
-	// The 25 slots the vendor processors actually branch on, enumerated
+	// The slots the vendor processors actually branch on, enumerated
 	// when this was designed. A vendor gaining a branch must add its key
 	// here too, or its warehouse silently stays hardcoded.
 	want := []string{
@@ -26,6 +26,7 @@ func TestBranches_CoverEveryVendorSlotExactlyOnce(t *testing.T) {
 		"jmart",
 		"osifood",
 		"kingkong",
+		"farmer/MB", "farmer/khac",
 		"bhx/MB", "bhx/khac",
 		"mrdiy/MB", "mrdiy/khac",
 		"jit/MB", "jit/khac",

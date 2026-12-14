@@ -102,7 +102,7 @@ func TestSeedRouting_PhủMọiHệThốngProcessorSinhRa(t *testing.T) {
 	want := []string{
 		"BHX", "BigC/GC", "BigC/MT",
 		"COOPFOOD", "COOPMART",
-		"Emart", "FujiMart",
+		"Emart", "Farmer", "FujiMart",
 		"JIT-CHOICE/WH6_HN", "JIT-CHOICE/WH6_HTLA",
 		"JMart", "KingKong", "Kingfood", "Lotte", "Maxidi", "MR.DIY", "Osifood", "Satra",
 		"TMĐT-*", "Winmart",

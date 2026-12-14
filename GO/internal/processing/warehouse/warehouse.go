@@ -65,6 +65,11 @@ var Branches = []Branch{
 	// KingKong Mart chỉ có một nhánh: chuỗi ở Phú Quốc.
 	{"kingkong", "KingKong Mart", "LA_KHO2026"},
 
+	// Farmers' Market giữ đúng hai nhánh của write_to_dondathang_farmer bên
+	// Python: mã KH bắt đầu bằng "MB" thì kho Hà Nội, còn lại LA_KHO2026.
+	{"farmer/MB", "Farmers' Market · Miền Bắc", "TP_HN_12"},
+	{"farmer/khac", "Farmers' Market · Còn lại", "LA_KHO2026"},
+
 	// BHX giữ đúng hai nhánh của write_to_dondathang_bhx: mã KH bắt đầu
 	// bằng "MB" thì kho Hà Nội, còn lại LA_KHO2026.
 	{"bhx/MB", "Bách Hóa Xanh · Miền Bắc", "TP_HN_12"},

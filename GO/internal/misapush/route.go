@@ -111,6 +111,9 @@ func SeedRouting() map[string]string {
 		"Winmart":               BranchHaThanh,
 		"Kingfood":              BranchHaThanh,
 		"JMart":                 BranchHaThanh,
+		// PO Farmer ghi tên NCC "CÔNG TY TNHH TMDV XNK HÀ THÀNH" (mã
+		// V0001626), không phải Hà Thành Long An. Đổi được trong Cài đặt.
+		"Farmer": BranchHaThanh,
 		systemJIT + "/WH6_HN":   BranchHaThanh,
 	}
 }
