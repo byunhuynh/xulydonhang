@@ -43,6 +43,7 @@ var branchLetterheadPatterns = []struct {
 }{
 	{regexp.MustCompile(`(?i)CHI NHÁNH\s+BÌNH\s+D(?:ƯƠNG|UONG)`), "0317899481-002"},
 	{regexp.MustCompile(`(?i)CHI NHÁNH\s+(?:ĐỒNG|DONG)\s+NAI`), "0317899481-001"},
+	{regexp.MustCompile(`(?i)CHI NHÁNH\s+THU(?:ẬN|AN)\s+AN`), "0317899481-003"},
 }
 
 func inferTaxCodeFromLetterhead(text string) string {
@@ -111,7 +112,7 @@ const productTableMarker = "(Tiêu chuẩn ngoại quan)"
 // accounting workbook.
 var productPattern = regexp.MustCompile(`(?s)(\d{13})(\d+)\s+([\d,]+\.\d{2})\s*(\S+?)\s+([\d,]+\.\d{2})\s*(.*?)\s+([\d,]+\.\d{2})`)
 
-// Branch is one of the two Maxidi legal entities that issue these
+// Branch is one of the Maxidi legal entities that issue these
 // delivery notes. They share a customer code in the MaKH sheet but bill
 // under different names, tax codes and addresses, so an order has to
 // carry its issuing branch's own invoicing details into columns H/I/J of
@@ -143,6 +144,16 @@ var branchesByTaxCode = map[string]Branch{
 		TaxCode:        "0317899481-001",
 		CustomerName:   "CHI NHÁNH ĐỒNG NAI - CÔNG TY TNHH MAXIDI VIỆT NAM",
 		InvoiceAddress: "Kho số 12, khuôn viên ICD Tân Cảng Long Bình, Phường Long Bình, Tỉnh Đồng Nai, Việt Nam.",
+	},
+	// Thuận An was added from its first real delivery note (PO
+	// HO-PO00099740, 18/11/2026). Unlike the two entries above, its name
+	// and address were taken from that note's own letterhead, NOT
+	// supplied by accounting — correct them here if the invoicing details
+	// turn out to differ.
+	"0317899481-003": {
+		TaxCode:        "0317899481-003",
+		CustomerName:   "CHI NHÁNH THUẬN AN - CÔNG TY TNHH MAXIDI VIỆT NAM",
+		InvoiceAddress: "415/3B, Đường D1, Tổ 16, Cụm sản xuất An Thạnh, Khu phố Thạnh Bình, P. Thuận An, Tp HCM, VN",
 	},
 }
 

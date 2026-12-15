@@ -229,3 +229,75 @@ func TestRealProcessor_MaxidiOrderIsPushableToMISA(t *testing.T) {
 		t.Errorf("routing key %q resolves to branch %q, want %q", key, branch, misapush.BranchHTLA)
 	}
 }
+
+func TestRealProcessor_ProcessesRealMaxidiThuanAnMultiProductNote(t *testing.T) {
+	// The first note from the third branch, and the first with more than
+	// one product. The test SanPham fixture only knows GC02344, so the
+	// other five barcodes resolve to themselves; the price source is
+	// keyed accordingly. What this test pins is the branch's invoicing
+	// columns and that all six rows land, each priced at units × table
+	// price.
+	store, err := productdata.Load("productdata/testdata/data.xlsx")
+	if err != nil {
+		t.Fatalf("Load productdata failed: %v", err)
+	}
+	excelPath := copyTestWorkbookForProcessor(t)
+	rp := &RealProcessor{Store: store, ExcelPath: excelPath, Pricing: &fixturePricingSource{index: pricing.ParseIndex([][]string{
+		{"STT", "Mã hàng", "TÊN SẢN PHẨM", " ĐƠN GIÁ"},
+		{"1", "8935355302320", "NRC Chanh 750ML", "13.321"},
+		{"2", "8935355302337", "NRC Chanh 2.5KG", "37.000"},
+		{"3", "8935355302368", "NLS Lily 1L", "12.480"},
+		{"4", "8935355302375", "NLS Lily 2.5KG", "21.080"},
+		{"5", "8935355302351", "Tẩy toilet 600ML", "14.119"},
+		{"6", "GC02344", "Nước tẩy Javel Cleanwise 550G", "8.455"},
+	})}}
+
+	rows, err := rp.Process(context.Background(), filepath.Join("maxidi", "testdata", "realpdfs", "00000000068537.pdf"))
+	if err != nil {
+		t.Fatalf("Process returned error: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("len(rows) = %d, want 1", len(rows))
+	}
+	row := rows[0]
+	if row.StatusKind != StatusKindDone {
+		t.Fatalf("StatusKind = %q (%s), want %q", row.StatusKind, row.Status, StatusKindDone)
+	}
+	if row.PO != "HO-PO00099740" || row.EntryDate != "18/11/2026" || row.CancelDate != "16/12/2026" {
+		t.Errorf("PO/dates = %q %q %q", row.PO, row.EntryDate, row.CancelDate)
+	}
+	// 6000×13321 + 5400×37000 + 4200×12480 + 3900×21080 + 7200×14119 + 6000×8455
+	if row.DonGia != "566740800" {
+		t.Errorf("DonGia = %q, want %q", row.DonGia, "566740800")
+	}
+	if len(row.ExcelRows) != 7 {
+		t.Errorf("ExcelRows = %v, want note row + 6 products", row.ExcelRows)
+	}
+
+	f, err := excelize.OpenFile(excelPath)
+	if err != nil {
+		t.Fatalf("failed reopening workbook: %v", err)
+	}
+	defer f.Close()
+	for _, c := range []struct{ cell, want string }{
+		{"B9", "ĐĐHMAXIDI-HO-PO00099740"},
+		{"G9", "LA_GC_00002"},
+		{"H9", "CHI NHÁNH THUẬN AN - CÔNG TY TNHH MAXIDI VIỆT NAM"},
+		{"I9", "415/3B, Đường D1, Tổ 16, Cụm sản xuất An Thạnh, Khu phố Thạnh Bình, P. Thuận An, Tp HCM, VN"},
+		{"J9", "0317899481-003"},
+		{"X10", "6000"}, {"Y10", "13321"},
+		{"X11", "5400"}, {"Y11", "37000"},
+		{"X15", "6000"}, {"Y15", "8455"},
+		{"Q15", "GC02344"},
+		{"J15", "0317899481-003"},
+	} {
+		got, _ := f.GetCellValue("Don dat hang", c.cell)
+		if got != c.want {
+			t.Errorf("%s = %q, want %q", c.cell, got, c.want)
+		}
+	}
+	desc, _ := f.GetCellValue("Don dat hang", "L9")
+	if !strings.Contains(desc, "KHUNG GIỜ GIAO HÀNG: 8H-10H") {
+		t.Errorf("L9 = %q, want it to carry the PO's remarks", desc)
+	}
+}

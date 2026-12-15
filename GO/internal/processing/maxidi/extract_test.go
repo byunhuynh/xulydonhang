@@ -132,7 +132,8 @@ func TestBranchForTaxCode(t *testing.T) {
 	}{
 		{"0317899481-002", "CHI NHÁNH BÌNH DƯƠNG - CÔNG TY TNHH MAXIDI VIỆT NAM", true},
 		{"0317899481-001", "CHI NHÁNH ĐỒNG NAI - CÔNG TY TNHH MAXIDI VIỆT NAM", true},
-		{"0317899481-003", "", false},
+		{"0317899481-003", "CHI NHÁNH THUẬN AN - CÔNG TY TNHH MAXIDI VIỆT NAM", true},
+		{"0317899481-004", "", false},
 		{"", "", false},
 	}
 	for _, c := range cases {
@@ -148,5 +149,61 @@ func TestBranchForTaxCode(t *testing.T) {
 				t.Errorf("branch for %q = %+v, want its own tax code and a non-empty invoice address", c.taxCode, got)
 			}
 		})
+	}
+}
+
+// thuanAnText is the verbatim extractPageTexts output of the first real
+// note from the third branch, Thuận An (00000000068537.pdf). It is also
+// the first real note with more than one product: six rows, all fused
+// onto one line, each pack size ("12.00") running straight into the
+// next row's barcode with no separator at all.
+const thuanAnText = "\nUoMCHI NHÁNH THUẬN AN - CÔNG TY TNHH MAXIDI VIỆT NAM415/3B, Đường D1, Tổ 16, Cụm sản xuất An Thạnh, Khu phố Thạnh Bình, P. Thuận An, Tp HCM, VNTax Code: 0317899481-003Delivery note(Phiếu giao hàng)Supplier (Nhà cung cấp):Purchase Date (Ngày đặt hàng):Document No.(Số đơn hàng):\n18/11/2026\nHO-PO00099740Barcode(Mã vạch)PLU(Mã hàng)Quantity(Số lượng)Ship Date (Ngày giao hàng):Ship To (Nơi giao hàng):\n16/12/2026\n415/3B, Đường D1, Tổ 16, Cụm sản xuất An Thạnh, Khu phố Thạnh Bình, P. Thuận An, Tp HCM, VN, Bình DươngQuantityper Unit(Số lượng mỗi thùng)\nT170042\nSupplier code (Mã nhà cung cấp):Description(Mô tả hàng hoá)Num per UoMPhysical state(Tiêu chuẩn ngoại quan)8935355302320250029 500.00THUNG 6,000.00Nước rửa chén Cleanwise Chanh 750ML 12.008935355302337250030 900.00THUNG 5,400.00Nước rửa chén Cleanwise Chanh 2.5KG 6.008935355302368250031 350.00THUNG 4,200.00Nước lau sàn Cleanwise Lily & Bạc Hà 1L 12.008935355302375250032 650.00THUNG 3,900.00Nước lau sàn Cleanwise Lily & Bạc Hà 2.5KG 6.008935355302351250033 600.00THUNG 7,200.00Nước tẩy toilet Cleanwise Bạc Hà 600ML 12.008935355302344280085 500.00Thung 6,000.00Nước tẩy Javel Cleanwise 550G 12.00NSX thấp nhất 11/05/2026\nTuan-0913522900Created by:Approved by:\n 3,500.00KHUNG GIỜ GIAO HÀNG: 8H-10HRemarks:"
+
+func TestParseOrderInfo_ThuanAnDeliveryNote(t *testing.T) {
+	got, ok := ParseOrderInfo(thuanAnText)
+	if !ok {
+		t.Fatal("ParseOrderInfo returned ok=false for a real Thuận An delivery note")
+	}
+	want := OrderInfo{
+		PONumber:        "HO-PO00099740",
+		EntryDate:       "18/11/2026",
+		ShipDate:        "16/12/2026",
+		DeliveryAddress: "415/3B, Đường D1, Tổ 16, Cụm sản xuất An Thạnh, Khu phố Thạnh Bình, P. Thuận An, Tp HCM, VN, Bình Dương",
+		Remarks:         "KHUNG GIỜ GIAO HÀNG: 8H-10H",
+		TaxCode:         "0317899481-003",
+	}
+	if got != want {
+		t.Errorf("ParseOrderInfo =\n%+v\nwant\n%+v", got, want)
+	}
+	if _, ok := BranchForTaxCode(got.TaxCode); !ok {
+		t.Errorf("BranchForTaxCode(%q) ok=false, want the Thuận An branch", got.TaxCode)
+	}
+}
+
+func TestParseOrderInfo_InfersThuanAnWhenTaxCodeIsMissing(t *testing.T) {
+	text := strings.Replace(thuanAnText, "Tax Code: 0317899481-003", "Tax Code: ", 1)
+	got, ok := ParseOrderInfo(text)
+	if !ok || got.TaxCode != "0317899481-003" {
+		t.Errorf("ParseOrderInfo = %+v, ok=%v; want TaxCode inferred as 0317899481-003", got, ok)
+	}
+}
+
+func TestExtractProducts_ReadsEveryRowOfAMultiProductNote(t *testing.T) {
+	want := []Product{
+		{"8935355302320", "250029", "500.00", "THUNG", "6,000.00", "Nước rửa chén Cleanwise Chanh 750ML", "12.00"},
+		{"8935355302337", "250030", "900.00", "THUNG", "5,400.00", "Nước rửa chén Cleanwise Chanh 2.5KG", "6.00"},
+		{"8935355302368", "250031", "350.00", "THUNG", "4,200.00", "Nước lau sàn Cleanwise Lily & Bạc Hà 1L", "12.00"},
+		{"8935355302375", "250032", "650.00", "THUNG", "3,900.00", "Nước lau sàn Cleanwise Lily & Bạc Hà 2.5KG", "6.00"},
+		{"8935355302351", "250033", "600.00", "THUNG", "7,200.00", "Nước tẩy toilet Cleanwise Bạc Hà 600ML", "12.00"},
+		{"8935355302344", "280085", "500.00", "Thung", "6,000.00", "Nước tẩy Javel Cleanwise 550G", "12.00"},
+	}
+	got := ExtractProducts(thuanAnText)
+	if len(got) != len(want) {
+		t.Fatalf("ExtractProducts returned %d products, want %d: %+v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("product %d =\n%+v\nwant\n%+v", i, got[i], want[i])
+		}
 	}
 }
