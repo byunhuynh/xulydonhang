@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"order-processor/internal/driveupload"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1162,5 +1163,53 @@ func TestRunBatch_ContinuesWithAWarningWhenTheCustomerDataRefreshFails(t *testin
 	}
 	if !warned {
 		t.Fatalf("no log explained the failed refresh: %+v", emitter.events)
+	}
+}
+
+// Link trong tin Zalo chỉ sống khi file đơn đã lên Drive: PO upload lỗi mà
+// thử lại vẫn lỗi thì KHÔNG gửi; PO thử lại được thì gửi; PO phiên này không
+// upload (đơn tay/JIT/TMĐT) thì gửi bình thường.
+func TestRunZaloBatch_HoldsBackJobWhoseDriveUploadFailed(t *testing.T) {
+	sender := &fakeZaloSender{}
+	a := newTestAppForZalo(t, sender, map[string]string{"MNCOOPMART": "Nhom Coop"})
+	retried := map[string]int{}
+	a.driveAwait = func(ctx context.Context, po string) (driveupload.State, error) {
+		switch po {
+		case "PO-LOI", "PO-CUU":
+			return driveupload.StateFailed, errors.New("Apps Script báo lỗi: x")
+		case "PO-OK":
+			return driveupload.StateOK, nil
+		}
+		return driveupload.StateUnknown, nil
+	}
+	a.driveRetry = func(po string) error {
+		retried[po]++
+		if po == "PO-CUU" {
+			return nil
+		}
+		return errors.New("HTTP 500")
+	}
+	emitter := &fakeEmitter{}
+
+	a.runZaloBatch(emitter, []ZaloJob{
+		{PO: "PO-LOI", System: "COOP", CustomerCode: "MN1", Message: "a"},
+		{PO: "PO-CUU", System: "COOP", CustomerCode: "MN1", Message: "b"},
+		{PO: "PO-OK", System: "COOP", CustomerCode: "MN1", Message: "c"},
+		{PO: "tmdt|Shop", System: "COOP", CustomerCode: "MN1", Message: "d"},
+	})
+
+	if len(sender.sentTo) != 3 {
+		t.Fatalf("sentTo = %#v, want 3 sends (PO-LOI held back)", sender.sentTo)
+	}
+	okByPO := map[string]any{}
+	for _, e := range sentEventsOf(t, emitter.events) {
+		okByPO[e["po"].(string)] = e["ok"]
+	}
+	want := map[string]any{"PO-LOI": false, "PO-CUU": true, "PO-OK": true, "tmdt|Shop": true}
+	if !reflect.DeepEqual(okByPO, want) {
+		t.Fatalf("zalo:sent = %#v, want %#v", okByPO, want)
+	}
+	if retried["PO-LOI"] != 1 || retried["PO-CUU"] != 1 || retried["PO-OK"] != 0 {
+		t.Fatalf("retried = %#v, want one retry for each failed PO only", retried)
 	}
 }

@@ -84,11 +84,15 @@ type App struct {
 	excelMu             sync.Mutex
 	processing          atomic.Bool
 	zaloSender          zalosend.ZaloSender
-	sending             atomic.Bool
-	zaloLoginMu         sync.Mutex
-	zaloLoginCancel     context.CancelFunc
-	initMu              sync.Mutex
-	dataLoader          func() (processing.Processor, error)
+	// driveAwait/driveRetry: kiểm tra upload Drive trước khi gửi Zalo. nil =
+	// dùng driveupload.Await/RetryNow thật; test gắn bản giả.
+	driveAwait      func(ctx context.Context, po string) (driveupload.State, error)
+	driveRetry      func(po string) error
+	sending         atomic.Bool
+	zaloLoginMu     sync.Mutex
+	zaloLoginCancel context.CancelFunc
+	initMu          sync.Mutex
+	dataLoader      func() (processing.Processor, error)
 	// storeRefresher nạp lại bảng MaKH/SanPham từ Google Sheets vào
 	// Store của processor hiện tại. Gán trong NewApp; nil trong test
 	// dùng processor giả (không có gì để nạp).
@@ -973,6 +977,13 @@ func (a *App) runZaloBatch(emitter Emitter, jobs []ZaloJob) {
 			emitter.Emit("zalo:sent", map[string]any{"po": r.job.PO, "ok": false})
 			continue
 		}
+		// Link trong tin (bluedonhang.pages.dev/?po=...) chỉ mở được khi file
+		// đơn đã lên Drive. Upload chạy nền: chờ nó xong, lỗi thì thử lại một
+		// lần; vẫn lỗi thì KHÔNG gửi để khách không nhận link chết.
+		if !a.ensureDriveUploaded(emitter, r.job.PO, label) {
+			emitter.Emit("zalo:sent", map[string]any{"po": r.job.PO, "ok": false})
+			continue
+		}
 		emitter.Emit("zalo:log", fmt.Sprintf("📤 Đang gửi %s → %s...", label, r.contact))
 		// Deadline riêng cho từng job, giải phóng timer ngay khi job xong
 		// (không defer tới cuối vòng lặp) — batch dài không tích luỹ timer.
@@ -1000,6 +1011,47 @@ func (a *App) runZaloBatch(emitter Emitter, jobs []ZaloJob) {
 		emitter.Emit("zalo:log", fmt.Sprintf("✅ Đã gửi %s", label))
 		emitter.Emit("zalo:sent", map[string]any{"po": r.job.PO, "ok": true})
 	}
+}
+
+// driveUploadWait là thời gian tối đa chờ một upload Drive còn đang chạy
+// trước khi gửi tin Zalo của PO đó (mỗi lượt POST tối đa 90s, có xếp hàng).
+var driveUploadWait = 3 * time.Minute
+
+// ensureDriveUploaded trả true nếu được phép gửi Zalo cho po: phiên này không
+// upload po đó (đơn tay, JIT, TMĐT, app vừa mở lại), hoặc upload đã thành
+// công (kể cả sau khi thử lại ở đây).
+func (a *App) ensureDriveUploaded(emitter Emitter, po, label string) bool {
+	await, retry := a.driveAwait, a.driveRetry
+	if await == nil {
+		await = driveupload.Await
+	}
+	if retry == nil {
+		retry = driveupload.RetryNow
+	}
+
+	quick, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	st, err := await(quick, po)
+	cancel()
+	if st == driveupload.StatePending {
+		emitter.Emit("zalo:log", fmt.Sprintf("⏳ %s: đang chờ upload Drive xong...", label))
+		wait, cancel := context.WithTimeout(context.Background(), driveUploadWait)
+		st, err = await(wait, po)
+		cancel()
+	}
+	switch st {
+	case driveupload.StateUnknown, driveupload.StateOK:
+		return true
+	case driveupload.StatePending:
+		emitter.Emit("zalo:log", fmt.Sprintf("❌ %s: upload Drive chưa xong sau %v — chưa gửi Zalo (tránh link chết). Đợi rồi bấm gửi lại.", label, driveUploadWait))
+		return false
+	}
+	emitter.Emit("zalo:log", fmt.Sprintf("🔁 %s: upload Drive đã lỗi (%v), thử upload lại...", label, err))
+	if err := retry(po); err != nil {
+		emitter.Emit("zalo:log", fmt.Sprintf("❌ %s: upload Drive vẫn lỗi (%v) — KHÔNG gửi Zalo để tránh link chết. Kiểm tra mạng rồi bấm gửi lại.", label, err))
+		return false
+	}
+	emitter.Emit("zalo:log", fmt.Sprintf("✅ %s: đã upload lại lên Drive", label))
+	return true
 }
 
 // CancelZaloLogin dừng hẳn việc chờ đăng nhập Zalo đang chạy (nếu có) —
