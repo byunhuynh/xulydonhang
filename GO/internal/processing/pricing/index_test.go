@@ -61,6 +61,27 @@ func TestParseIndex_FindPromotionsWithinDateRange(t *testing.T) {
 	}
 }
 
+// TestFindPromotions_RangeCrossingNewYear: a CTKM running 17/12 → 13/01 is
+// written as one column "C701\n17/12-13/01". The header carries no year, so
+// an end before the start means the range wraps past 31/12 — it must cover
+// late December AND early January, not nothing.
+func TestFindPromotions_RangeCrossingNewYear(t *testing.T) {
+	idx := ParseIndex([][]string{
+		{"STT", "Mã hàng", "Tên", "Giá", "C701\n17/12-13/01"},
+		{"1", "SKU1", "Nước giặt", "1000", "Giảm 40%"},
+	})
+	for _, d := range []string{"17/12/2026", "25/12/2026", "31/12/2026", "01/01/2027", "13/01/2027", "28/12", "12/31/2026"} {
+		if promos := idx.FindPromotions("SKU1", d); len(promos) != 1 {
+			t.Errorf("FindPromotions(%q) = %v, want the 17/12-13/01 column", d, promos)
+		}
+	}
+	for _, d := range []string{"16/12/2026", "14/01/2027", "15/06/2027"} {
+		if promos := idx.FindPromotions("SKU1", d); len(promos) != 0 {
+			t.Errorf("FindPromotions(%q) = %v, want none (outside 17/12-13/01)", d, promos)
+		}
+	}
+}
+
 // TestFindPromotions_SpaceSeparatedDatesAreNotARange locks in behaviour the
 // Coop sheet's owner relies on DELIBERATELY: writing a campaign's two dates
 // with a space instead of a hyphen ("Riêng 17/07 30/08", "CTKM CF 17/07

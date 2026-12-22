@@ -222,5 +222,10 @@ func isWithinDateRange(timeToCheck, columnName string) bool {
 		return false
 	}
 
+	// The header has no year, so an end before the start ("17/12-13/01")
+	// is a CTKM that runs past 31/12: it covers start→31/12 and 01/01→end.
+	if endDate.Before(startDate) {
+		return !tcDate.Before(startDate) || !tcDate.After(endDate)
+	}
 	return !tcDate.Before(startDate) && !tcDate.After(endDate)
 }
