@@ -20,7 +20,10 @@
  *   - Giảm giá: "Giảm 30%" (app lấy số đứng trước dấu %).
  *   - Tặng hàng: phải có MÃ HÀNG món quà (vd TP30244_02) hoặc dạng "1+1"
  *     (tặng chính sản phẩm đó). "Mua 1 tặng 1" viết chữ thì app KHÔNG hiểu.
- *     Cách đóng gói ghi trong ngoặc nhọn: {KM Bó Kèm - Che Barcode}.
+ *     Cách đóng gói ghi trong ngoặc nhọn: {KM Bó Kèm - Che Barcode} / {KM Giao Rời - ...}.
+ *     Script tự chọn theo chính tab đích (applyPackNotes_): quà thứ 2 trở đi luôn giao rời;
+ *     quà đầu theo file → CTKM gần nhất của mã đó → đa số của tab. Ô không ghi {…} thì app
+ *     dùng mặc định riêng từng hệ thống (CFG.APP_DEFAULT_NOTE).
  *   - Coop: chữ CM / CF trong tiêu đề cột hoặc trong ô để giới hạn Coopmart/Coopfood.
  */
 
@@ -34,33 +37,50 @@ const CFG = {
     WINMART: 1817734506, LOTTE: 435921079, SATRA: 2037775257, JMART: 1522007492,
     EMART: 312870626, FUJIMART: 2093700629, BIGC: 925001622, COOP: 1741405320,
     KINGFOOD: 281168437, BHX: 1908343019, MAXIDI: 1722703038, 'MR.DIY': 1923663603,
-    'BC MART': 1299713820,
-    // JV-Mart (487456827) và FARMER (844542288) không có trong file giá này — thêm lại khi có tab.
+    'BC MART': 1299713820, OSIFOOD: 931848785, KINGKONG: 43748023, FARMER: 1687376502,
+    'JV-MART': 487456827,
+    // Gid lấy từ settings.bhconfig của app (mục gid). Gid sai / tab bị tạo lại thì script tự
+    // tìm tab theo TÊN (SHEET_ALIASES) — xem resolveTabGids_.
   },
 
   // Tên sheet trong file CTKM (hoặc dòng "Hệ thống: ...") → tab giá.
   // So khớp trên chữ IN HOA không dấu. Thứ tự có ý nghĩa.
   SHEET_ALIASES: [
+    [/OSI\s*FOOD|^OSI/, 'OSIFOOD'],
+    [/KING\s*KONG/, 'KINGKONG'],
+    [/FARMER|FAMER/, 'FARMER'],
+    [/BC\s*MART/, 'BC MART'],
+    [/JV/, 'JV-MART'],
     [/^WIN/, 'WINMART'],
     [/LOTTE/, 'LOTTE'],
     [/SATRA/, 'SATRA'],
     [/J\s*MART/, 'JMART'],
     [/E\s*MART/, 'EMART'],
     [/FUJI/, 'FUJIMART'],
-    [/^(CRV|BIG\s*C|GO\b|TOPS)/, 'BIGC'],
+    [/^(CRV|GO\b|TOPS)|BIG\s*C/, 'BIGC'],
     [/^(KFM|KING)/, 'KINGFOOD'],
     [/COOP|CNMS/, 'COOP'],
     [/BHX|BACH HOA/, 'BHX'],
     [/MAXIDI/, 'MAXIDI'],
-    [/DIY/, 'MR.DIY'],
+    [/DIY|DYI/, 'MR.DIY'],
   ],
 
   // Chữ thêm vào đầu tiêu đề cột cho tab COOP, vd 'CM' để chỉ áp Coopmart.
   // Để trống = áp cả Coopmart lẫn Coopfood (như các cột CNMS hiện có).
   COOP_HEADER_PREFIX: '',
 
-  // Ghi chú đóng gói thêm vào KM tặng hàng khi file không ghi.
+  // Ghi chú đóng gói khi tab đích chưa có CTKM tặng quà nào để tham khảo.
   GIFT_NOTE: '{KM Bó Kèm - Che Barcode}',
+
+  // Ô có quà mà KHÔNG ghi {…} thì app tự gán cách đóng gói — mỗi hệ thống một kiểu
+  // (đã đối chiếu code Go *_processor.go). Dùng để hiểu đúng các ô cũ khi học cách đóng gói.
+  APP_DEFAULT_NOTE: {
+    BIGC: '{KM Rời - Không Che Barcode}', EMART: '{KM Rời - Không Che Barcode}',
+    LOTTE: '{KM Giao Rời - Không Che Barcode}', WINMART: '{KM Giao Rời - Không Che Barcode}',
+    JMART: '{KM Giao Rời - Không Che Barcode}', KINGFOOD: '{KM Giao Rời - Không Che Barcode}',
+    FUJIMART: '{KM Bó Kèm - Không Che Barcode}',
+    _: '{KM Bó Kèm - Che Barcode}', // Coop, Satra, Maxidi, BHX, MR.DIY, BC Mart...
+  },
 
   REVIEW_SHEET: 'DOI_CHIEU_CTKM',
   LOG_SHEET: 'LOG_CTKM',
@@ -189,6 +209,15 @@ function buildHeader_(period, from, to, tab) {
   }
   const range = ddmm_(from) + '-' + ddmm_(to);
   return label ? label + '\n' + range : range;
+}
+
+/** Tên tab gõ tay / tên sheet → khoá trong CFG.TABS ("Osifood" → OSIFOOD), '' nếu không khớp. */
+function canonTab_(name) {
+  const f = fold_(name);
+  if (!f) return '';
+  const keys = Object.keys(CFG.TABS);
+  for (let i = 0; i < keys.length; i++) if (fold_(keys[i]).replace(/[\s.\-]/g, '') === f.replace(/[\s.\-]/g, '')) return keys[i];
+  return mapTab_(name);
 }
 
 function mapTab_(name) {
@@ -394,13 +423,16 @@ function findColumn_(tabCtx, header) {
 
 /**
  * Hai nội dung KM có cùng nghĩa với app không: "45%" = "Giảm 45%",
- * "1+1" = "1+1 {KM Bó Kèm - Che Barcode}" (app mặc định bó kèm khi không có ngoặc nhọn).
+ * "1+1" = "1+1 {KM Bó Kèm - Che Barcode}" ở Coop (không có ngoặc nhọn thì app dùng mặc định
+ * của hệ thống — CFG.APP_DEFAULT_NOTE; BigC/Lotte/Emart... mặc định là giao rời).
  * Trong ngoặc nhọn chỉ so có "bó kèm/quấn kèm" hay không — đó là điều app dùng.
  */
-function samePromo_(a, b) {
+function samePromo_(a, b, tab) {
+  // Không ghi {…} thì app dùng mặc định của hệ thống (BigC/Lotte/Emart... là giao rời).
+  const dflt = isBundleNote_(CFG.APP_DEFAULT_NOTE[tab] || CFG.APP_DEFAULT_NOTE._) ? 'B' : 'L';
   const canon = function (t) {
     const braces = String(t).match(/\{[^}]*\}/g);
-    const bundle = braces ? (/BO KEM|QUAN KEM/.test(fold_(braces.join(' '))) ? 'B' : 'L') : 'B';
+    const bundle = braces ? (/BO KEM|QUAN KEM/.test(fold_(braces.join(' '))) ? 'B' : 'L') : dflt;
     const body = fold_(String(t).replace(/\{[^}]*\}/g, ' ')).replace(/\bGIAM\b|\bGIA\b|\bMUA\b/g, ' ').replace(/[^A-Z0-9%+_]/g, '');
     return body + '|' + (/\+|TANG/.test(body) ? bundle : '');
   };
@@ -437,23 +469,126 @@ function discountText_(ck) {
   return { text: 'Giảm ' + pct + '%', warn: ck === 1 ? 'Chiết khấu = 1: hiểu là 1%, xem lại' : '' };
 }
 
+/**
+ * Nội dung quà từ cột Gift. KHÔNG tự thêm ghi chú đóng gói {…} ở đây — cách đóng gói
+ * phụ thuộc tab đích, do applyPackNotes_ quyết định sau. loose = cách đóng gói file ghi rõ
+ * ('loose' giao rời / 'bundle' bó-quấn kèm / '' không ghi).
+ */
 function giftText_(gift, pctx) {
   const g = normText_(gift);
   if (!g) return { text: '' };
-  // Cột Gift nhưng không phải tặng hàng (vd "Giảm giá 30%") → giữ nguyên, không thêm ghi chú bó kèm.
+  // Cột Gift nhưng không phải tặng hàng (vd "Giảm giá 30%") → giữ nguyên.
   if (!/TANG|QUA|\+\s*1/.test(fold_(g))) return { text: g };
-  const brace = /\{[^}]*\}/.test(g) ? '' : ' ' + CFG.GIFT_NOTE;
-  if ((pctx.codeRe && pctx.codeRe.test(g)) || /\d+\s*\+\s*1/.test(g)) return { text: g + brace };
+  const plain = fold_(g.replace(/\{[^}]*\}/g, ' '));
+  // File ghi rõ cách đóng gói thì theo file: 'loose' (giao rời) / 'bundle' (bó/quấn kèm).
+  const loose = /GIAO ROI/.test(plain) ? 'loose' : /BO KEM|QUAN KEM/.test(plain) ? 'bundle' : '';
+  if ((pctx.codeRe && pctx.codeRe.test(g)) || /\d+\s*\+\s*1/.test(g)) return { text: g, loose: loose };
   const m = fold_(g).match(/MUA\s*(\d+)\s*(?:TANG|\+)\s*1\b(.*)$/);
   if (m) {
-    const loose = /GIAO ROI/.test(m[2]);
     const rest = m[2].replace(/CUNG LOAI|BO KEM|QUAN KEM|GIAO ROI|SAN PHAM|\bSP\b|[\s.,;:()\-]/g, '');
     if (!rest) {
-      const note = loose && !/\{/.test(g) ? ' {KM giao rời}' : brace;
-      return { text: m[1] + '+1' + note, info: '"' + g + '" → ' + m[1] + '+1 (tặng chính sản phẩm này' + (loose ? ', giao rời — không bó kèm' : '') + ')' };
+      const brace = (g.match(/\{[^}]*\}/) || [''])[0];
+      return { text: normText_(m[1] + '+1 ' + brace), loose: loose, info: '"' + g + '" → ' + m[1] + '+1 (tặng chính sản phẩm này' + (loose === 'loose' ? ', giao rời — không bó kèm' : loose === 'bundle' ? ', bó kèm' : '') + ')' };
     }
   }
-  return { text: g + brace, needCode: true };
+  return { text: g, loose: loose, needCode: true };
+}
+
+// ───────────── Cách đóng gói quà {…}: học theo chính tab đích ─────────────
+
+const BRACE_RE = /\{[^}]*\}/;
+function isBundleNote_(b) { return /BO KEM|QUAN KEM/.test(fold_(b)); }
+function isLooseNote_(b) { return /GIAO\s*ROI|\bROI\b/.test(fold_(b)); }
+function isGiftSegment_(seg, pctx) {
+  if (BRACE_RE.test(seg) || /TANG|QUA|\d+\s*\+\s*\d/.test(fold_(seg))) return true;
+  return pctx ? !!(pctx.codeRe && pctx.codeRe.test(seg)) : /\b[A-Z]{2}\d{4,}(_\d+)?\b/.test(seg);
+}
+
+/**
+ * Đọc mọi ô CTKM của tab: ghi chú {…} mỗi hệ thống hay dùng (đúng chữ tab đang viết),
+ * và ghi chú của quà ĐẦU TIÊN trong CTKM gần nhất của từng mã hàng (cột CTKM mới
+ * được chèn bên trái nên đọc từ trái sang = mới nhất trước).
+ */
+function packNotesOf_(tabCtx) {
+  if (!tabCtx) return null;
+  if (tabCtx._pack) return tabCtx._pack;
+  const appDefault = CFG.APP_DEFAULT_NOTE[tabCtx.name] || CFG.APP_DEFAULT_NOTE._;
+  const bundle = {}, loose = {}, byCode = {};
+  let nb = 0, nl = 0;
+  const top = function (cnt) { return Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a]; })[0] || ''; };
+  // Bỏ qua cột do chính script này tạo (LOG_CTKM): ghi chú trong đó là mặc định script tự
+  // điền, học lại từ đó thì lỗi cũ cứ lặp mãi.
+  const skip = tabCtx.scriptHeaders || {};
+  const cols = [];
+  for (let c = CFG.FIRST_CAMPAIGN_COL_MIN; c < tabCtx.header.length; c++) {
+    if (headerRange_(tabCtx.header[c]) && !skip[normText_(tabCtx.header[c])]) cols.push(c);
+  }
+  for (let r = 1; r < tabCtx.values.length; r++) {
+    const code = normText_(tabCtx.values[r][tabCtx.codeCol]);
+    for (let k = 0; k < cols.length; k++) {
+      const c = cols[k];
+      // Ghi chú của QUÀ ĐẦU TIÊN trong ô. Ô có quà mà không ghi {…} thì app dùng mặc định
+      // riêng của hệ thống đó (CFG.APP_DEFAULT_NOTE) — tính đúng như app hiểu.
+      let note = '';
+      String(tabCtx.values[r][c] || '').split('|').some(function (seg) {
+        if (!isGiftSegment_(seg, null)) return false;
+        note = normText_((seg.match(BRACE_RE) || [appDefault])[0]);
+        return true;
+      });
+      if (!note) continue;
+      if (isBundleNote_(note)) { bundle[note] = (bundle[note] || 0) + 1; nb++; }
+      else { loose[note] = (loose[note] || 0) + 1; nl++; }
+      if (code && !byCode[code]) byCode[code] = { note: note, header: normText_(tabCtx.header[c]) };
+    }
+  }
+  return (tabCtx._pack = { bundle: top(bundle), loose: top(loose), nBundle: nb, nLoose: nl, byCode: byCode });
+}
+
+const DEFAULT_LOOSE_NOTE = '{KM Giao Rời - Che Barcode}';
+
+/**
+ * Thêm ghi chú đóng gói cho từng phần quà (tách theo "|") chưa có {…}:
+ *   - Quà thứ 2 trở đi → GIAO RỜI (không quấn nhiều quà vào một sản phẩm chính).
+ *   - Quà đầu tiên: file ghi "giao rời"/"bó kèm" → theo file; không thì theo CTKM gần nhất của
+ *     chính mã này trong tab; không có thì theo đa số của tab (tab chỉ toàn giao rời
+ *     thì giao rời); tab chưa có ghi chú nào thì dùng CFG.GIFT_NOTE.
+ * Trả về { text, info } — info giải thích ghi chú đã chọn.
+ */
+function applyPackNotes_(text, tabCtx, mainCode, pctx, filePack) {
+  const pack = packNotesOf_(tabCtx) || { bundle: '', loose: '', nBundle: 0, nLoose: 0, byCode: {} };
+  const looseNote = pack.loose || DEFAULT_LOOSE_NOTE;
+  const info = [];
+  let gi = 0;
+  const segs = String(text).split('|').map(function (seg) {
+    seg = normText_(seg);
+    if (!seg || !isGiftSegment_(seg, pctx)) return seg;
+    const idx = gi++;
+    if (BRACE_RE.test(seg)) return seg;
+    let note, why;
+    if (idx > 0) { note = looseNote; why = 'quà thứ ' + (idx + 1) + ' → giao rời (không quấn nhiều quà vào hàng chính)'; }
+    else if (filePack === 'loose') { note = looseNote; why = 'file ghi giao rời'; }
+    else if (filePack === 'bundle') { note = pack.bundle || CFG.GIFT_NOTE; why = 'file ghi bó/quấn kèm'; }
+    else if (pack.byCode[mainCode]) { note = pack.byCode[mainCode].note; why = 'theo CTKM gần nhất của ' + mainCode + ' trong tab (cột "' + pack.byCode[mainCode].header + '")'; }
+    else if (pack.nBundle + pack.nLoose > 0) {
+      const useLoose = pack.nLoose > pack.nBundle;
+      note = useLoose ? looseNote : pack.bundle;
+      why = 'theo đa số CTKM của tab (' + pack.nBundle + ' bó kèm / ' + pack.nLoose + ' giao rời)';
+    } else { note = CFG.GIFT_NOTE; why = 'tab chưa có ghi chú nào — dùng mặc định'; }
+    info.push('Đóng gói quà ' + (idx + 1) + ': ' + note + ' — ' + why);
+    return seg + ' ' + note;
+  });
+  return { text: segs.filter(Boolean).join(' | '), info: info };
+}
+
+/** Quà thứ 2 trở đi mà vẫn ghi bó kèm → cần xem (không quấn được nhiều quà vào hàng chính). */
+function bundledExtraGifts_(text, pctx) {
+  let gi = 0, bad = 0;
+  String(text).split('|').forEach(function (seg) {
+    if (!isGiftSegment_(seg, pctx)) return;
+    const b = (seg.match(BRACE_RE) || [''])[0];
+    if (gi++ > 0 && b && isBundleNote_(b)) bad++;
+  });
+  return bad;
 }
 
 function needsGiftCode_(text, pctx) {
@@ -523,6 +658,7 @@ function parseSource_(src) {
 function validateRow_(row, ctx, seen, today) {
   const msgs = []; let level = LV.OK; let exists = false;
   const add = function (lv, msg) { msgs.push(msg); if (lv > level) level = lv; };
+  row.tab = canonTab_(row.tab) || normText_(row.tab); // gõ "Osifood" / "osifood" = OSIFOOD
   const tab = ctx.tabs[row.tab];
 
   // Cột "Mã quà": tự tìm hoặc người dùng gõ → gắn vào nội dung KM nếu nội dung chưa có.
@@ -538,7 +674,8 @@ function validateRow_(row, ctx, seen, today) {
   const code = normText_(row.code), text = String(row.text || '').trim();
 
   if (!row.tab) add(LV.ERROR, 'Chưa rõ tab đích — chọn ở cột "Tab đích"');
-  else if (!tab) add(LV.ERROR, 'Không có tab "' + row.tab + '" trong CFG.TABS');
+  else if (!CFG.TABS[row.tab]) add(LV.ERROR, 'Không có tab "' + row.tab + '" trong CFG.TABS — chọn một trong: ' + Object.keys(CFG.TABS).join(', '));
+  else if (!tab) add(LV.ERROR, 'Không thấy tab ' + row.tab + ' trong file giá (gid ' + CFG.TABS[row.tab] + ', cũng không có tab nào tên khớp) — sửa gid trong CFG.TABS');
 
   const hr = headerRange_(row.header);
   if (!hr) add(LV.ERROR, 'Tiêu đề cột phải chứa dd/mm-dd/mm (gạch nối, không dấu cách)');
@@ -552,6 +689,9 @@ function validateRow_(row, ctx, seen, today) {
   const to = toYMD_(row.to);
   if (to && ymdNum_(to) < ymdNum_(today)) add(LV.REVIEW, 'Đã hết hạn ' + ddmmyyyy_(to));
 
+  if (text && bundledExtraGifts_(text, ctx.pctx)) {
+    add(LV.REVIEW, 'Có quà thứ 2 trở đi ghi "bó kèm" — không quấn được nhiều quà vào hàng chính, nên đổi thành giao rời');
+  }
   if (!text) add(LV.ERROR, 'Không có nội dung KM (chiết khấu 0, không có gift)');
   else if (needsGiftCode_(text, ctx.pctx)) {
     add(LV.REVIEW, 'Quà tặng chưa có mã hàng → app không tạo được dòng hàng tặng. ' +
@@ -580,7 +720,7 @@ function validateRow_(row, ctx, seen, today) {
         const fc = findColumn_(tab, row.header);
         if (fc.col >= 0) {
           const old = normText_(tab.values[r][fc.col]);
-          if (old && samePromo_(old, text)) { exists = true; msgs.push('Ô đã có: "' + old + '" (cùng nghĩa, không cần ghi)'); }
+          if (old && samePromo_(old, text, row.tab)) { exists = true; msgs.push('Ô đã có: "' + old + '" (cùng nghĩa, không cần ghi)'); }
           else if (old) add(LV.ERROR, 'Ô đã có nội dung khác: "' + old + '" — sửa tay trên tab nếu muốn thay');
           else msgs.push('Ghi vào cột có sẵn');
         } else {
@@ -656,9 +796,11 @@ function buildReviewRows_(sources, ctx, today) {
       // Gift đã ghi sẵn mức giảm ("Giảm giá 25% + Tặng ...") thì không thêm "Giảm 25%" lần nữa.
       const pct = (d.text.match(/(\d+(?:\.\d+)?)%/) || [])[1];
       const giftHasPct = pct && new RegExp('(^|[^\\d.])' + pct.replace('.', '\\.') + '\\s*%').test(g.text);
-      const text = [giftHasPct ? '' : d.text, g.text].filter(Boolean).join(' | ');
-
       const look = lookupCode_(ctx.tabs[p.tab], ctx.pctx, ln.barcode);
+      const packed = applyPackNotes_([giftHasPct ? '' : d.text, g.text].filter(Boolean).join(' | '),
+        ctx.tabs[p.tab], look.code, ctx.pctx, g.loose);
+      const text = packed.text;
+      packed.info.forEach(function (m) { info.push(m); });
       let giftCode = '', giftCands = '';
       if (g.needCode) {
         const gr = resolveGift_(ln.gift, look.code, ctx.pctx);
@@ -747,6 +889,7 @@ function onOpen() {
     .addSeparator()
     .addItem('Dọn cột trùng: XEM TRƯỚC', 'menuDonCotXemTruoc')
     .addItem('Dọn cột trùng: THỰC HIỆN', 'menuDonCotThucHien')
+    .addItem('Dọn CTKM cũ theo thời gian...', 'menuDonCTKMCu')
     .addSeparator()
     .addItem('Hướng dẫn', 'menuHelp')
     .addToUi();
@@ -772,16 +915,54 @@ function loadCtx_(neededTabs) {
   const names = (neededTabs && neededTabs.length ? neededTabs : Object.keys(CFG.TABS))
     .filter(function (k, i, a) { return CFG.TABS[k] && a.indexOf(k) === i; });
   const tabs = {}, missing = [];
-  const read = readTabsByGid_(ss, names.map(function (k) { return CFG.TABS[k]; }));
+  const read = readTabsByGid_(ss, resolveTabGids_(ss, names));
   names.forEach(function (k, i) {
     if (!read[i]) { missing.push(k); return; }
     tabs[k] = buildTabCtx_(k, read[i].values);
     tabs[k].title = read[i].title;
   });
+  const scriptHeaders = scriptHeadersFromLog_(ss);
+  Object.keys(tabs).forEach(function (k) { tabs[k].scriptHeaders = scriptHeaders[k] || {}; });
   const pss = withRetry_(function () { return SpreadsheetApp.openById(CFG.PRODUCT_SPREADSHEET_ID); });
   const prod = readTabsByGid_(pss, [CFG.PRODUCT_GID])[0];
   if (!prod) throw new Error('Không thấy tab SANPHAM (gid ' + CFG.PRODUCT_GID + ') trong file sản phẩm');
   return { tabs: tabs, missing: missing, pctx: buildProductCtx_(prod.values) };
+}
+
+/**
+ * Gid của từng tab đích. Gid trong CFG.TABS không còn trong file (tab bị xoá tạo lại...) →
+ * tìm tab có TÊN khớp (SHEET_ALIASES, hoặc trùng tên khoá), vd tab "Osifood" cho OSIFOOD.
+ */
+function resolveTabGids_(ss, names) {
+  const sheets = withRetry_(function () { return ss.getSheets(); });
+  const byGid = {};
+  sheets.forEach(function (sh) { byGid[sh.getSheetId()] = sh; });
+  return names.map(function (k) {
+    if (byGid[CFG.TABS[k]]) return CFG.TABS[k];
+    const hit = sheets.find(function (sh) {
+      const n = sh.getName();
+      return n !== CFG.REVIEW_SHEET && n !== CFG.LOG_SHEET && (canonTab_(n) === k);
+    });
+    return hit ? hit.getSheetId() : CFG.TABS[k];
+  });
+}
+
+/** LOG_CTKM → { TAB: { 'tiêu đề cột': true } } các cột do script tạo / đổi tên. */
+function scriptHeadersFromLog_(ss) {
+  const sh = ss.getSheetByName(CFG.LOG_SHEET);
+  if (!sh || sh.getLastRow() < 2) return {};
+  return headersFromLogRows_(withRetry_(function () { return sh.getRange(2, 1, sh.getLastRow() - 1, 7).getValues(); }));
+}
+function headersFromLogRows_(rows) {
+  const out = {};
+  rows.forEach(function (r) {
+    const action = String(r[5] || '');
+    if (action === 'Tạo cột' || action.indexOf('Dọn cột: đổi tiêu đề') === 0) {
+      const tab = String(r[1] || ''), h = normText_(r[4]);
+      if (tab && h) (out[tab] = out[tab] || {})[h] = true;
+    }
+  });
+  return out;
 }
 
 /** [gid] → [{title, values} | null], cùng thứ tự. */
@@ -929,7 +1110,7 @@ function readReview_() {
       const r = { _line: i + 2 };
       REVIEW_COLS.forEach(function (c, j) { r[c[0]] = v[j]; });
       r.apply = r.apply === true; r.updPrice = r.updPrice === true;
-      r.tab = normText_(r.tab); r.code = normText_(r.code);
+      r.tab = canonTab_(r.tab) || normText_(r.tab); r.code = normText_(r.code);
       return r;
     }),
   };
@@ -1021,7 +1202,7 @@ function menuWrite() {
         // 3. Ô KM
         const old = normText_(tab.values[rowIdx][col]);
         if (old) {
-          const same = samePromo_(old, r.text);
+          const same = samePromo_(old, r.text, tabName);
           r.status = same ? STATUS_EXISTS : 'LỖI'; r.apply = false;
           r.check = '• Ô ' + a1_(rowIdx + 1, col + 1) + ' đã có "' + old + '"' + (same ? ' (cùng nghĩa)' : ' — không ghi đè');
           return;
@@ -1092,5 +1273,5 @@ function menuHelp() {
 
 // Cho phép chạy thử bằng Node (không ảnh hưởng Apps Script).
 if (typeof module !== 'undefined') {
-  module.exports = { buildReviewRows_, buildProductCtx_, buildTabCtx_, parseSource_, validateRow_, headerRange_, headerKey_, cleanLabel_, giftText_, discountText_, insertPos_, findColumn_, CFG };
+  module.exports = { headersFromLogRows_, applyPackNotes_, packNotesOf_, buildReviewRows_, buildProductCtx_, buildTabCtx_, parseSource_, validateRow_, headerRange_, headerKey_, cleanLabel_, giftText_, discountText_, insertPos_, findColumn_, CFG };
 }
